@@ -24,22 +24,6 @@
 with lib; let
   cfg = config.krg.sambaAD;
 
-  # nixpkgs' samba derivation (servers/samba/4.x.nix) builds samba-tool's
-  # PYTHONPATH from `pythonPath = [ dnspython markdown tdb ]` — it omits the
-  # Python `cryptography` module. Samba 4.21+ imports it eagerly (samba.gkdi →
-  # Group Key Distribution / gMSA), which `samba-tool domain provision` pulls in
-  # via samba.provision → samba.join, so provisioning dies at import with
-  # `ModuleNotFoundError: No module named 'cryptography'`. Add it back to
-  # pythonPath; wrapPython then resolves cryptography's transitive closure too.
-  # This forces a from-source samba rebuild (no binary-cache hit for the override).
-  # Drop this override once nixpkgs ships cryptography in samba's pythonPath.
-  # Fixed upstream in NixOS/nixpkgs#522031 (master, 2026-06-02) but NOT in
-  # nixos-25.11 or nixos-26.05 (missed the 26.05 branch) — needs a 26.05
-  # backport or nixos-26.11. Tracking: KastnerRG/krg-infra#173.
-  sambaAdDc = pkgs.samba4Full.overrideAttrs (old: {
-    pythonPath = (old.pythonPath or []) ++ [pkgs.python3Packages.cryptography];
-  });
-
   # Converge the ONE smb.conf line that is fleet-load-bearing: `dns forwarder`.
   #
   # Nix deliberately does not own /etc/samba/smb.conf (see the header) — the
@@ -99,8 +83,13 @@ in {
 
     package = mkOption {
       type = types.package;
-      default = sambaAdDc;
-      defaultText = literalExpression "pkgs.samba4Full (+ python3Packages.cryptography on pythonPath)";
+      # Stock samba4Full. Until July 2026 this carried an override adding Python
+      # `cryptography` to samba-tool's pythonPath (Samba 4.21+ imports it via
+      # samba.gkdi during `domain provision`); nixpkgs fixed that upstream
+      # (NixOS/nixpkgs#522031, backported to nixos-26.05 as 62f5d5222c), so the
+      # override was dropped (KastnerRG/krg-infra#173).
+      default = pkgs.samba4Full;
+      defaultText = literalExpression "pkgs.samba4Full";
       description = "Samba package — must be AD-DC-capable (samba4Full).";
     };
 
