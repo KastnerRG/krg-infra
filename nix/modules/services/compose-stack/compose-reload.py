@@ -346,6 +346,9 @@ def load_state(path):
 
 
 def save_state(path, mounts):
+    # Create the directory too: the reload can run before tmpfiles has (a switch that
+    # adds the rule reloads stacks before systemd-tmpfiles-resetup reruns).
+    os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
     tmp = path + ".tmp"
     with open(tmp, "w", encoding="utf-8") as f:
         json.dump({"version": STATE_VERSION, "mounts": mounts}, f, indent=1, sort_keys=True)
