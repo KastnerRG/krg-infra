@@ -61,27 +61,31 @@ from the intermediate, so leaf-issuing trust rotates without touching the root.
   `main.tf` via `local.pki_*_rules`. **Reading** the CA/CRL needs no grant —
   `pki_int/ca`, `/ca/pem`, `/crl` are unauthenticated by design.
 
-## AD-backed issuance (`ldap.tf`)
+## AD-backed issuance (`oidc.tf`)
 
 The PKI is **hooked into Active Directory**: who may mint which cert is decided by
 AD group membership, the same authority model as host logins and Grafana SSO.
 
-- **`ldap` auth backend** bound to `KRG.LOCAL` over LDAPS. *Machines* keep using
-  AppRole (a host isn't an AD user); *humans* authenticate here to mint their own
-  `user` client certs.
+- **`oidc` auth backend** (Authentik, app `openbao`): humans run `bao login
+  -method=oidc` (or use the web UI) and OpenBao reads the AD group names from the
+  `groups` claim. *Machines* keep using AppRole (a host isn't an AD user). This
+  replaced the built-in `ldap` method, which OpenBao 2.7 (nixos-26.11) removed.
 - **`var.pki_ad_group_roles`** maps each AD group → the `pki_int/issue/<role>`s its
-  members may mint **by hand** (the human issuance path). `ldap.tf` renders one
-  least-privilege policy + group binding per entry. Default: `Domain Admins →
+  members may mint **by hand** (the human issuance path). `oidc.tf` renders one
+  least-privilege policy + external identity group (aliased to the AD group name)
+  per entry. Default: `Domain Admins →
   {host, user, temporal-client}` and `Temporal Users → {user}` (researchers mint
   their own AD-identity client cert to reach the Temporal mTLS frontend
   interactively — see the worked example in
   [`docs/pki-ad-integration.md`](../../docs/pki-ad-integration.md#human-cert-issuance-who-pki_ad_group_roles-is-for)).
   Widen as needed (e.g. `ARM-PDK → {user}`).
-- **Bootstrap caveat**: LDAPS verification uses `var.ldap_ca_cert` — Samba's
-  self-signed cert at first, swappable to the lab root once the DC cert is
-  re-issued from `pki_int`. `binddn`/`bindpass`/`ldap_ca_cert` have no defaults;
-  supply `bindpass` via `TF_VAR_ldap_bindpass`. **Prerequisites (AD-side, manual):
-  see [`docs/pki-ad-integration.md`](../../docs/pki-ad-integration.md).**
+- **Apply order**: the client secret is minted by `terraform/secrets` (`openbao.tf`)
+  and the Authentik provider by `terraform/authentik` — both run in CD, so merge
+  first, let the fleet deploy apply them, THEN run this (privileged, manual) target.
+  Keep `var.pki_ad_group_roles` in step with the `openbao` entry in
+  `terraform/authentik/app_access.tf` (the app's access gate). Nested AD groups
+  are NOT resolved (direct membership only). See
+  [`docs/pki-ad-integration.md`](../../docs/pki-ad-integration.md).
 
 > First consumer is Temporal (frontend mTLS, `TEMPORAL_TLS_REQUIRE_CLIENT_AUTH`)
 > — see `terraform/temporal/` and `nix/docker-compose/krg-prod/compose.temporal.yml`.

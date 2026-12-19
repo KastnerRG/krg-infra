@@ -51,6 +51,7 @@ owner — used here only to label first-party links to those services).
 | `incus.svg`           | Incus                | `incus`                  |
 | `label-studio.svg`    | Label Studio         | (HumanSignal asset)³     |
 | `reference-manager.svg` | E4E Reference Manager | (UCSD-E4E asset)⁴      |
+| `openbao.svg`         | OpenBao (krg-vault)  | `openbao`                |
 
 ¹ `temporal.svg` is Temporal's official "Symbol (dark)" mark from the Temporal
 brand assets, not dashboard-icons. Note it's a near-black (`#141414`) glyph — fine

@@ -44,6 +44,11 @@ Garage credentials the control node provisions in Phase 1, re-assembled into the
 invariant below does not bind it (recreating it re-derives the same JSON). The rest (`grafana-oidc`, `guacamole-oidc`,
 the e4e-nas pair, `proxmox-ldap-bind`) are consumed at tofu-time or by graceful
 ansible — they can't fail-close the stack, so they stay in `terraform/authentik`.
+
+**openbao** (oidc, `openbao.tf`) is the one tofu-time secret minted HERE rather than in
+`terraform/authentik`: it has two consumers in two workspaces (the Authentik provider
+AND the OpenBao `oidc` auth backend in `terraform/openbao`), so neither consumer owns
+it — both read it back.
 **Rule:** when a secret becomes a vault-agent (P2) consumer, move it here.
 
 ## The generate-once invariant (and the deploy guard)
