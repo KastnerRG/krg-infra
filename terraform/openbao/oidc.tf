@@ -66,13 +66,20 @@ resource "vault_jwt_auth_backend_role" "ad_user" {
   bound_audiences       = [data.vault_kv_secret_v2.openbao_oidc.data["client_id"]]
   oidc_scopes           = ["profile", "email"] # `openid` is implicit; profile carries `groups`
 
-  # Entity alias = Authentik's hashed user id (stable across renames). The readable
-  # username/email ride along as alias metadata for audit.
-  user_claim   = "sub"
+  # Entity alias = the AD username (Authentik's `preferred_username`), so tokens,
+  # entities and audit entries read `oidc-<user>`, not Authentik's hashed `sub`.
+  # Trade-off: renaming a user creates a NEW entity at next login. That costs nothing
+  # here, because policies come only from group membership (below), never from the
+  # entity. Who can log in at all is gated to AD groups (app_access.tf, "openbao"), and
+  # those users' names are AD sAMAccountNames synced into Authentik. Authentik's
+  # default (not managed here) stops users renaming themselves. A reused name would
+  # only inherit an entity with no policies of its own. The hashed `sub` still goes
+  # into metadata, as a stable cross-reference to the Authentik user.
+  user_claim   = "preferred_username"
   groups_claim = "groups"
   claim_mappings = {
-    preferred_username = "username"
-    email              = "email"
+    sub   = "authentik_sub"
+    email = "email"
   }
 
   # Policies come ONLY from group membership (vault_identity_group below); a token
