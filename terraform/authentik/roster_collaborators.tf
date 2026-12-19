@@ -52,17 +52,24 @@ resource "authentik_rbac_permission_role" "roster_add_invitation" {
   permission = "authentik_stages_invitation.add_invitation"
 }
 
+# Object permissions: give the FULL app_label.codename even though model is set.
+# The provider docs show a bare codename, but authentik's guardian fork
+# (packages/ak-guardian, server 2026.8.5) always splits on "." before it looks at
+# the object, so "view_brand" 500s with a misleading "For global permissions…"
+# ValueError. With the qualified name and object_id it still takes the object
+# branch (RoleObjectPermission on this one object, not a global grant), and the
+# provider reads it back qualified, so there's no drift.
 resource "authentik_rbac_permission_role" "roster_view_brand" {
   role       = authentik_rbac_role.roster_invitations.id
   model      = "authentik_brands.brand"
-  permission = "view_brand"
+  permission = "authentik_brands.view_brand"
   object_id  = authentik_brand.default.id
 }
 
 resource "authentik_rbac_permission_role" "roster_view_enrollment" {
   role       = authentik_rbac_role.roster_invitations.id
   model      = "authentik_flows.flow"
-  permission = "view_flow"
+  permission = "authentik_flows.view_flow"
   object_id  = authentik_flow.collaborator_enrollment.uuid
 }
 
