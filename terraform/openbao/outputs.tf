@@ -30,3 +30,11 @@ output "tenant_role_ids" {
   description = "AppRole role_ids per e4e-prod tenant (non-secret). deploy-nixos.sh stages each + a freshly-minted secret_id into the VM's bootstrap virtiofs share."
   value       = { for k, r in vault_approle_auth_backend_role.tenant : k => r.role_id }
 }
+
+# Incus client CA cert (PEM) — what krg-nat runs as its Incus server.ca. Public, NOT a
+# secret. Commit it as nix/keys/krg-incus-client-ca.pem after the first apply (also
+# fetchable unauthenticated at ${vault_addr}/v1/pki_incus/ca/pem).
+output "pki_incus_ca_cert" {
+  description = "Incus client CA certificate (PEM, non-secret) — krg-nat's Incus server.ca"
+  value       = vault_pki_secret_backend_intermediate_set_signed.incus.certificate
+}

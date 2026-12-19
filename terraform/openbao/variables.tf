@@ -18,6 +18,12 @@ variable "pki_int_common_name" {
   default     = "KRG Lab Internal Intermediate CA"
 }
 
+variable "pki_incus_common_name" {
+  description = "Subject CN of the Incus client CA (a second intermediate; issues ONLY incus-client certs and is krg-nat's Incus server.ca)"
+  type        = string
+  default     = "KRG Lab Incus Client CA"
+}
+
 variable "temporal_frontend_domains" {
   description = <<-EOT
     Names the temporal-frontend SERVER cert may carry. Must include whatever

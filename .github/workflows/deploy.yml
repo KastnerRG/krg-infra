@@ -384,7 +384,8 @@ jobs:
       # AppRole). authentik applies before grafana (grafana reads the grafana-oidc
       # authentik produces). `incus` reconciles the platform boundary (incusbr0 +
       # profiles + tenant projects/instances) — cert-based auth, no special token; it
-      # depends on the one-time openbao bootstrap having added the incus-client role.
+      # depends on the privileged openbao apply having created pki_incus + its
+      # incus-client role, and on krg-nat running that CA as server.ca.
       # An unseeded/unreachable target skips with a notice. openbao is NOT listed — it
       # needs a privileged bootstrap token and is applied manually.
       - name: Phase 3 — config (OpenTofu)

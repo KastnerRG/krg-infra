@@ -18,7 +18,7 @@
 # AUTH — same mTLS-over-fleet-PKI model as deploy-tofu.sh's incus target (NOT a
 # hand-configured `incus remote` on the runner — that would be drift). We log in to
 # OpenBao with krg-deploy's AppRole (the one on-disk secret the deploy legs already
-# use), mint a short-lived client cert from pki_int/issue/incus-client into a throwaway
+# use), mint a short-lived client cert from pki_incus/issue/incus-client into a throwaway
 # INCUS_CONF dir, and add a scratch `krg-nat` remote there. krg-nat PKI-trusts any
 # fleet-signed cert (core.trust_ca_certificates + server.ca, nix/modules/incus.nix), so
 # no `incus config trust add`. The dir is removed on exit.
@@ -88,7 +88,7 @@ VAULT_TOKEN="$(bao write -field=token auth/approle/login \
   || { echo "ERROR: OpenBao AppRole login failed" >&2; exit 1; }
 export VAULT_TOKEN
 
-icj="$(bao write -format=json pki_int/issue/incus-client common_name=krg-deploy ttl=1h)" \
+icj="$(bao write -format=json pki_incus/issue/incus-client common_name=krg-deploy ttl=1h)" \
   || { echo "ERROR: could not issue incus-client cert (is the openbao target applied?)" >&2; exit 1; }
 
 INCUS_CONF="$(mktemp -d)"

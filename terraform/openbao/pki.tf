@@ -76,6 +76,60 @@ resource "vault_pki_secret_backend_config_urls" "int" {
   crl_distribution_points = ["${var.vault_addr}/v1/pki_int/crl"]
 }
 
+
+# ── Incus client CA (a SECOND intermediate, Incus clients only) ────────────────
+# krg-nat's Incus trusts a client cert iff it is DIRECTLY signed by the CA in its
+# server.ca (CheckTrustState: cert.CheckSignatureFrom(ca) — no chain building, no
+# name/role/EKU check), and a cert that passes is full Incus ADMIN. So the CA Incus is
+# given must sign NOTHING but Incus admin identities:
+#   * the root (pki) can't be used: it signs only intermediates, so no leaf passes.
+#     That only "worked" on Incus <= 7.5 because it matched EVERY presented cert, so
+#     the pki_int intermediate riding along in the client's chain passed — a hole
+#     (the chain is unauthenticated: any self-made leaf + the public intermediate was
+#     admin) that Incus 7.6/7.7 closed by checking PeerCertificates[0] only.
+#   * pki_int can't be used: it signs host, user, temporal-* and TENANT certs — tenant
+#     VMs mint tenant-internal certs themselves, so every tenant would be platform admin.
+# Hence a dedicated intermediate under the same root: its ONLY role is incus-client,
+# and its cert is what krg-nat runs as server.ca (nix/keys/krg-incus-client-ca.pem,
+# picked up by nix/modules/incus.nix). Who may manage Incus is then decided here, by
+# the OpenBao policy on pki_incus/issue/incus-client — not by Incus.
+resource "vault_mount" "pki_incus" {
+  path                      = "pki_incus"
+  type                      = "pki"
+  description               = "KRG Incus client CA (issues ONLY incus-client certs; krg-nat server.ca)"
+  default_lease_ttl_seconds = 60 * 60             # 1h default leaf TTL
+  max_lease_ttl_seconds     = 60 * 60 * 24 * 1825 # 5y (the intermediate cert itself)
+}
+
+resource "vault_pki_secret_backend_intermediate_cert_request" "incus" {
+  backend     = vault_mount.pki_incus.path
+  type        = "internal"
+  common_name = var.pki_incus_common_name
+  key_type    = "ec"
+  key_bits    = 256
+}
+
+resource "vault_pki_secret_backend_root_sign_intermediate" "incus" {
+  backend     = vault_mount.pki_root.path
+  csr         = vault_pki_secret_backend_intermediate_cert_request.incus.csr
+  common_name = var.pki_incus_common_name
+  ttl         = 60 * 60 * 24 * 1825 # 5y
+  format      = "pem_bundle"
+  # A CA that may sign only leaves (no further intermediates under it).
+  max_path_length = 0
+}
+
+resource "vault_pki_secret_backend_intermediate_set_signed" "incus" {
+  backend     = vault_mount.pki_incus.path
+  certificate = vault_pki_secret_backend_root_sign_intermediate.incus.certificate
+}
+
+resource "vault_pki_secret_backend_config_urls" "incus" {
+  backend                 = vault_mount.pki_incus.path
+  issuing_certificates    = ["${var.vault_addr}/v1/pki_incus/ca"]
+  crl_distribution_points = ["${var.vault_addr}/v1/pki_incus/crl"]
+}
+
 # ── Issuing roles ─────────────────────────────────────────────────────────────
 
 # temporal-frontend — the gRPC frontend's SERVER identity. krg-prod's vault-agent
@@ -117,15 +171,17 @@ resource "vault_pki_secret_backend_role" "temporal_client" {
   max_ttl            = 60 * 60 * 24 * 30 # 30d ceiling
 }
 
-# incus-client — CLIENT cert the terraform/incus provider (run by krg-deploy) uses to
-# authenticate to the krg-nat Incus API. krg-nat trusts the fleet CA for machine
-# clients (nix/modules/incus.nix: server.ca + core.trust_ca_certificates), so a cert
-# minted here is accepted with NO per-cert `incus config trust add` — the same
-# mTLS-over-fleet-PKI pattern as temporal-client, minted by deploy-tofu.sh each apply
-# into an ephemeral config dir (no ~/.config drift). server_flag off so a client
-# identity can't masquerade as the API server.
+# incus-client — CLIENT cert the terraform/incus provider, the golden-template publish
+# and the tenant secret-zero staging (all run by krg-deploy) use to authenticate to the
+# krg-nat Incus API as ADMIN. Issued by the DEDICATED pki_incus CA above (NOT pki_int):
+# krg-nat runs that CA as server.ca with core.trust_ca_certificates, so a cert minted
+# here is accepted with NO per-cert `incus config trust add`, and nothing else the lab
+# PKI issues is. Minted per run (1h) into an ephemeral config dir (no ~/.config
+# drift). server_flag off so a client identity can't masquerade as the API server.
+# (Moving it from pki_int replaces the role; the old pki_int/issue/incus-client path
+# stops existing.)
 resource "vault_pki_secret_backend_role" "incus_client" {
-  backend            = vault_mount.pki_int.path
+  backend            = vault_mount.pki_incus.path
   name               = "incus-client"
   allowed_domains    = var.incus_client_domains
   allow_bare_domains = true
@@ -217,8 +273,9 @@ locals {
       capabilities = ["create", "update"]
     }
 
-    # Issue Incus API mTLS CLIENT certs (terraform/incus provider auth) — see pki.tf
-    path "pki_int/issue/incus-client" {
+    # Issue Incus API mTLS CLIENT certs (Incus ADMIN on krg-nat) from the dedicated
+    # Incus client CA — see pki.tf pki_incus
+    path "pki_incus/issue/incus-client" {
       capabilities = ["create", "update"]
     }
   EOT

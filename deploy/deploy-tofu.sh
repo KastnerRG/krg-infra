@@ -208,21 +208,23 @@ materialize() { # <target>
     incus)
       # Declarative auth — no hand-made `incus remote`, no ~/.config (same
       # mTLS-over-fleet-PKI model as temporal). Mint a short-lived CLIENT cert from
-      # OpenBao (pki_int/issue/incus-client) and lay it into an EPHEMERAL config dir the
+      # OpenBao (pki_incus/issue/incus-client) and lay it into an EPHEMERAL config dir the
       # provider reads (TF_VAR_incus_config_dir → provider config_dir). krg-nat trusts it
-      # because the cert chains to the fleet CA it runs as server.ca
-      # (core.trust_ca_certificates — nix/modules/incus.nix), so there is NO per-cert
+      # because the leaf is DIRECTLY signed by the dedicated pki_incus CA it runs as
+      # server.ca (core.trust_ca_certificates — nix/modules/incus.nix; Incus 7.6+ checks
+      # only the leaf, never the presented chain), so there is NO per-cert
       # `incus config trust add`. The provider needs cert FILES (no PEM-string args),
       # hence the temp dir — removed when this target's subshell exits.
       [[ -n "${VAULT_TOKEN:-}" ]] || { echo "  no VAULT_TOKEN (AppRole) — skipping incus" >&2; return 1; }
       local icj
-      icj="$(bao write -format=json pki_int/issue/incus-client common_name=krg-deploy ttl=1h 2>/dev/null)" \
+      icj="$(bao write -format=json pki_incus/issue/incus-client common_name=krg-deploy ttl=1h 2>/dev/null)" \
         || { echo "  could not issue incus-client cert — skipping incus" >&2; return 1; }
       # NOT `local`: the EXIT trap (subshell-scoped) must still see icdir after this
       # function returns, so the temp dir is cleaned after the apply.
       icdir="$(mktemp -d)"
       trap 'rm -rf "${icdir:-}"' EXIT
-      # client.crt = leaf + issuing CA so krg-nat can chain the leaf to its server.ca.
+      # client.crt = leaf + issuing CA. Incus 7.6+ ignores the appended CA (it verifies
+      # the leaf alone against server.ca); kept so the chain is complete for other tools.
       {
         jq -r '.data.certificate' <<<"$icj"
         jq -r '.data.issuing_ca' <<<"$icj"
