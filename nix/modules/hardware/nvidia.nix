@@ -6,6 +6,21 @@
 }:
 with lib; let
   cfg = config.krg.nvidia;
+
+  # ExecCondition helper: exit 0 when the loaded NVIDIA kernel module matches the
+  # configured driver (or none is loaded). Otherwise print why and exit 1, which
+  # systemd treats as "skipped", NOT "failed". Used by units that can't work between
+  # a driver bump and the reboot that loads the new module: the CDI generator and
+  # the display manager, below.
+  driverMatch = name: what: let
+    want = config.hardware.nvidia.package.version;
+  in "${pkgs.writeShellScript name ''
+    f=/proc/driver/nvidia/version
+    [ -r "$f" ] || exit 0
+    if ${pkgs.gnugrep}/bin/grep -qF -- ' ${want} ' "$f"; then exit 0; fi
+    echo "NVIDIA kernel module $(${pkgs.gnugrep}/bin/grep -oE '[0-9]+\.[0-9]+(\.[0-9]+)?' "$f" | ${pkgs.coreutils}/bin/head -n1) is loaded but the configured driver is ${want}: reboot pending. ${what}"
+    exit 1
+  ''}";
 in {
   imports = [../services/compose-stack.nix ../ad-group-sync.nix];
 
@@ -86,15 +101,18 @@ in {
     # this guard does not remove. If the module isn't loaded at all, run as usual.
     systemd.services.nvidia-container-toolkit-cdi-generator.serviceConfig = {
       RuntimeDirectoryPreserve = "yes";
-      ExecCondition = let
-        want = config.hardware.nvidia.package.version;
-      in "${pkgs.writeShellScript "nvidia-cdi-driver-match" ''
-        f=/proc/driver/nvidia/version
-        [ -r "$f" ] || exit 0
-        if ${pkgs.gnugrep}/bin/grep -qF -- ' ${want} ' "$f"; then exit 0; fi
-        echo "NVIDIA kernel module $(${pkgs.gnugrep}/bin/grep -oE '[0-9]+\.[0-9]+(\.[0-9]+)?' "$f" | ${pkgs.coreutils}/bin/head -n1) is loaded but the configured driver is ${want}: reboot pending. Keeping the existing CDI spec."
-        exit 1
-      ''}";
+      ExecCondition = driverMatch "nvidia-cdi-driver-match" "Keeping the existing CDI spec.";
+    };
+
+    # Same window, display manager: the X server needs the NVIDIA userspace to match
+    # the loaded module, so after a driver bump lightdm exits ("no screens found"),
+    # hits its start limit and stays FAILED. The switch then exits 4, and Deploy
+    # fleet stops at this host (2026-12-19, waiter, 595 → 620 in the nixos-26.11
+    # deploy; kastner-ml was never reached). Skip it until the reboot instead: the
+    # local console has no X until then either way. XRDP is a separate unit and isn't
+    # affected by this.
+    systemd.services.display-manager = mkIf config.services.xserver.enable {
+      serviceConfig.ExecCondition = driverMatch "nvidia-dm-driver-match" "Not starting the display manager until the reboot.";
     };
 
     hardware.graphics = {
