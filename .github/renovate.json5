@@ -211,6 +211,16 @@
       automerge: false,
     },
     {
+      description: "Authentik OpenTofu provider: stays on the server image's YEAR.MONTH line (terraform/authentik/providers.tf). A month bump (2026.8 → 2026.11) is held for approval and must land WITH the server's month upgrade, never ahead of it: provider 2026.11 against server 2026.8.5 failed every read and took Phase 3 red. Patch releases ride the weekly providers PR.",
+      matchManagers: ["terraform"],
+      matchPackageNames: ["goauthentik/authentik"],
+      matchUpdateTypes: ["minor", "major"],
+      groupName: "authentik provider",
+      automerge: false,
+      dependencyDashboardApproval: true,
+      additionalBranchPrefix: "major-",
+    },
+    {
       description: "Ansible collections: weekly, one PR",
       matchManagers: ["ansible-galaxy"],
       groupName: "ansible collections",
