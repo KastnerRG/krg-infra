@@ -59,7 +59,7 @@
     # every tenant instance boots from. NOT a fleet host (it's never nixos-rebuilt onto a
     # machine and is absent from deploy/lib.sh); it lives in nixosConfigurations only so
     # CI type-checks + builds its toplevel and base.nix's autoUpgrade #krg-golden resolves.
-    # Its image artifacts (config.system.build.qemuImage / .metadata, from
+    # Its image artifacts (config.system.build.repartImage / .metadata, from
     # nix/golden/default.nix's incus-virtual-machine import) are built + published to
     # krg-nat by deploy/incus-publish-golden.sh. Built inline (not mkSystem) because it's
     # under golden/, not hosts/.
@@ -196,6 +196,17 @@
         assert moduleOk;
         assert bareOk;
           pkgs.runCommand "mktenant-contract-ok" {} "touch $out";
+
+      # The golden-template image attributes deploy/incus-publish-golden.sh builds must
+      # still be derivations. Eval-only (builds nothing). nixos-26.11 turned
+      # system.build.qemuImage into a null placeholder; CI only builds the toplevel,
+      # so the break showed up first in Deploy fleet Phase 2.7.
+      golden-image-attrs = let
+        b = self.nixosConfigurations.krg-golden.config.system.build;
+      in
+        assert nixpkgs.lib.isDerivation b.repartImage;
+        assert nixpkgs.lib.isDerivation b.metadata;
+          pkgs.runCommand "golden-image-attrs-ok" {} "touch $out";
     };
 
     # The tenant-facing contract surface (ADR 0020 §1) — narrow + secret-free, pinned by

@@ -1,8 +1,8 @@
 # nix/golden/default.nix — the KRG Incus GOLDEN TEMPLATE (ADR 0017 §7, gate 3).
 #
 # The single, shared, app-agnostic, HARDENED NixOS system that every tenant instance
-# boots from. It is built into an Incus VM IMAGE — `system.build.qemuImage` (a
-# qcow2-compressed disk) + `system.build.metadata` (the Incus image-metadata tarball),
+# boots from. It is built into an Incus VM IMAGE — `system.build.repartImage` (a qcow2
+# disk built by systemd-repart) + `system.build.metadata` (the Incus image-metadata tarball),
 # both from the incus-virtual-machine.nix module below — and published to krg-nat's
 # image store under the alias `krg-golden` by deploy/incus-publish-golden.sh.
 # terraform/incus then launches a tenant slot from it (var.tenants.<t>.image =
@@ -39,7 +39,10 @@
 }: {
   imports = [
     # Turns this system into an Incus VM image and adds the VM-guest plumbing:
-    # system.build.qemuImage (qcow2) + system.build.metadata (image metadata tarball),
+    # system.build.repartImage (qcow2) + system.build.metadata (image metadata tarball),
+    # (nixos-26.11 replaced make-disk-image's qemuImage, now a null placeholder, with a
+    # systemd-repart image. The root/ESP labels and systemd-boot are unchanged, so
+    # instances launched from older images still match a 26.11 tenant config.)
     # the incus-agent (so Incus can manage the guest), serial console, systemd-boot and
     # growPartition. It also declares the root/ESP fileSystems + bootloader for the
     # image, so — unlike a real host — the golden template needs NO
