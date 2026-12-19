@@ -24,7 +24,6 @@
   config,
   lib,
   pkgs,
-  inputs,
   ...
 }:
 with lib; let
@@ -187,30 +186,14 @@ in {
     # /usr/bin/* resolve to whatever is on PATH, so those work at install and
     # runtime without per-path symlinks.
     services.envfs.enable = true;
-    # Pin envfs 1.2.0 over nixpkgs 25.11's deadlock-prone 1.1.0. The 1.1.0 mount.envfs
-    # FUSE daemon wedges (processes hang uninterruptibly in request_wait_answer); since
-    # /bin/sh + /usr/bin/env exec through this mount, one stuck daemon blocks every new
-    # process launch and every AD SSH login. Fixed by 1.2.0's O_PATH path resolution.
-    # See flake.nix for the full story + when to drop this (tracked in
-    # KastnerRG/krg-infra#82). Applies wherever envfs is enabled (fleet-wide, base->oec).
-    #
-    # We build from the pinned source ourselves rather than use the envfs flake's own
-    # package output: upstream's default.nix vendors with `cargoLock.lockFile`, which on
-    # nixpkgs 25.11 fetches crates via the legacy crates.io/api/v1 endpoint — that now
-    # returns HTTP 403, so the build dies (e.g. concurrent-hashmap). Using `cargoHash`
-    # instead routes through fetchCargoVendor -> static.crates.io (the default vendorer
-    # in 25.11), which works. Upstream tracking: Mic92/envfs#145. If the pinned rev
-    # changes, recompute cargoHash (build once with lib.fakeHash, read the "got:" hash).
-    services.envfs.package = pkgs.rustPlatform.buildRustPackage {
-      pname = "envfs";
-      version = "1.2.0-unstable-8a2a7066"; # Cargo.toml still says 1.1.0; rev 8a2a7066 carries the fix
-      src = inputs.envfs;
-      cargoHash = "sha256-dz3gpE464jnmSDsAsmJHcxUsEKeUURNoUjgGU2214Xg=";
-      postInstall = ''
-        ln -s envfs $out/bin/mount.envfs
-        ln -s envfs $out/bin/mount.fuse.envfs
-      '';
-    };
+    # nixos-26.11 made programs.fuse (fusermount3 + /etc/fuse.conf) opt-in for its
+    # consumers. It was on fleet-wide through 26.05; keep it wherever envfs (FUSE)
+    # runs so the upgrade does not change what is installed under us.
+    programs.fuse.enable = true;
+    # (Until the 26.11 bump this pinned + built envfs 1.2.0 from source: nixpkgs 25.11/26.05
+    # shipped 1.1.0, whose FUSE daemon deadlocked and wedged every exec through /bin —
+    # KastnerRG/krg-infra#82. nixos-26.11 ships envfs 1.3.0, which carries the O_PATH fix,
+    # so the stock package is used again.)
 
     # Where the admin drops the installer archive.
     systemd.tmpfiles.rules = ["d /var/lib/krg/oec 0700 root root -"];

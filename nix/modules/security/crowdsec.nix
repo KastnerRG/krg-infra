@@ -29,7 +29,8 @@
 #     sshd brute-force jail because it correlates events across
 #     parsers rather than just grep-matching auth.log.
 #   * Community blocklists (CrowdSec CAPI): activated by wiring
-#     `capi.credentialsFile` (see config block below). The setup
+#     `settings.config.api.server.online_client.credentials_path`
+#     (see config block below). The setup
 #     script auto-registers each host with api.crowdsec.net on first
 #     activation; from then on, the LAPI pulls the global community
 #     decision feed (~30K-50K malicious IPs at any moment, refreshed
@@ -156,14 +157,18 @@ in {
           ++ cfg.extraCollections;
 
         # No parsers listed: country enrichment (crowdsecurity/geoip-enrich)
-        # is intentionally NOT installed here — no scenario in this PR
-        # branches on country, so the enrichment + the mmdb operational
-        # footprint (MaxMind account, license-key file per host) would
-        # buy nothing. Add via per-host `services.crowdsec.hub.parsers`
-        # if/when a country-aware scenario lands.
+        # is intentionally NOT installed here — no scenario branches on
+        # country, so the enrichment + the mmdb operational footprint
+        # (MaxMind account, license-key file per host) would buy nothing.
+        # Add via per-host `services.crowdsec.hub.parsers` if/when a
+        # country-aware scenario lands.
       };
 
-      localConfig = {
+      # nixos-26.11 rewrote the upstream module: the old `localConfig.*` moved up
+      # to `settings.*`, and the daemon config moved from `settings.general` to
+      # `settings.config` (rendered to /etc/crowdsec/config.yaml.local over the
+      # package's stock config.yaml).
+      settings = {
         # Sources. Default fleet acquisition: sshd via journalctl
         # (every host runs sshd, every host runs systemd-journald).
         # Per-host extras (traefik access log, etc.) come from
@@ -200,155 +205,112 @@ in {
         ];
 
         # Profiles control how alerts → decisions. The upstream module
-        # default (4h IP ban on Alert.Remediation == true && scope=='Ip')
-        # is fine for the fleet; leave it untouched. Operators can
-        # override via `services.crowdsec.localConfig.profiles` on a
-        # per-host basis if a particular host needs longer/shorter bans
-        # (e.g. krg-vault with a 24h ban for OpenBao API abusers).
-      };
+        # default (4h IP/range ban on Alert.Remediation == true) is fine
+        # for the fleet; leave it untouched. Override per host via
+        # `services.crowdsec.settings.profiles` if a host needs
+        # longer/shorter bans.
 
-      settings = {
-        # Enable the LAPI server on 127.0.0.1:8080 so the bouncer
-        # (running on the same host) can pull decisions. Without this,
-        # the bouncer has nothing to read.
-        general.api.server.enable = true;
+        config = {
+          # KEEP THE 26.05 STATE LOCATION. The 26.05 module kept all mutable state
+          # under /var/lib/crowdsec/state; 26.11 defaults data_dir to
+          # /var/lib/crowdsec/data. Moving it would orphan, on every live host, the
+          # sqlite DB (and with it the firewall bouncer's registered API key — the
+          # bouncer would 403 until re-registered), the installed hub, and the
+          # LAPI/CAPI machine registrations (every host would re-register with
+          # api.crowdsec.net as a brand-new machine). Pinning data_dir keeps the
+          # upgrade an in-place no-op for state; hub_dir, db_path and the LAPI
+          # client credentials_path all default relative to it.
+          config_paths.data_dir = "/var/lib/crowdsec/state";
 
-        # LAPI credentials file. cscli writes machine credentials here
-        # on first activation via the setup script (`cscli machine add
-        # ${hostName} --auto`). Without this path set, the upstream
-        # module's setup script null-coerces (it interpolates the path
-        # into a `[ ! -s "..." ]` shell test) and evaluation fails.
-        # Stays under /var/lib/crowdsec/state alongside the sqlite DB.
-        lapi.credentialsFile = "/var/lib/crowdsec/state/local_api_credentials.yaml";
+          # 26.05 enabled sqlite WAL by default; 26.11's stock config does not.
+          # Keep it so the LAPI (writer) and cscli (reader) don't contend on locks.
+          db_config.use_wal = true;
 
-        # CAPI (CrowdSec central API) credentials file. Setting this
-        # path activates two things on first activation:
-        #   1. The setup script auto-runs `cscli capi register` (when
-        #      the file doesn't yet contain a password line), which
-        #      contacts api.crowdsec.net, mints a random machine ID +
-        #      password for THIS host, and writes them here.
-        #   2. The upstream defaults for `api.server.online_client.pull`
-        #      (community = true, blocklists = true) and .sharing = true
-        #      stop being silent no-ops — they USE these credentials to
-        #      pull the community decision feed (~30K-50K malicious IPs,
-        #      updated continuously by the global CrowdSec fleet) and
-        #      to push our own observed-attacker decisions back.
-        # The community feed is the practical "US floor" replacement:
-        # commodity scanners/brute-forcers get added to CAPI within
-        # ~minutes of starting attacks anywhere in the world (the same
-        # bots hit thousands of CrowdSec users in parallel), so most
-        # actual attacker IPs land in our bouncer's drop set BEFORE
-        # they ever try us. The local ssh-bf scenario catches the gap
-        # for first-of-kind attackers within ~5-10 failed auths.
-        # FIRST-RUN REQUIREMENT: outbound TCP/443 to api.crowdsec.net
-        # at activation. The file must already EXIST (even empty) before
-        # any cscli command runs — see the crowdsec-seed-capi-credfile
-        # ExecStartPre below for why. Once it exists, registration is
-        # idempotent: the upstream setup's grep-for-password gate skips
-        # `cscli capi register` after the first success, and an empty
-        # file just downgrades to a "missing login field" warning (the
-        # daemon still starts, CAPI pull is simply inactive) so a host
-        # that can't reach api.crowdsec.net on first deploy fills the
-        # file in on the next reachable rebuild instead of wedging.
-        capi.credentialsFile = "/var/lib/crowdsec/state/online_api_credentials.yaml";
+          # The LAPI server (127.0.0.1:8080) is on by default in 26.11 (it was
+          # opt-in in 26.05, where we enabled it): the bouncer on the same host
+          # pulls decisions from it.
+
+          # CAPI (CrowdSec central API) credentials file. Setting this path
+          # activates two things:
+          #   1. crowdsec-setup runs `cscli capi register` while the file is
+          #      empty/missing — contacts api.crowdsec.net, mints a machine ID +
+          #      password for THIS host, and writes them here.
+          #   2. the community decision feed (~30K-50K malicious IPs, refreshed
+          #      continuously by the global CrowdSec fleet) is pulled with these
+          #      credentials, and our own observed-attacker decisions are shared.
+          # The community feed is the practical "US floor": commodity scanners
+          # land in CAPI within minutes of attacking anyone, so most attacker IPs
+          # are in our bouncer's drop set BEFORE they ever try us; the local
+          # ssh-bf scenario catches first-of-kind attackers within ~5-10 failed
+          # auths. FIRST-RUN REQUIREMENT: outbound TCP/443 to api.crowdsec.net.
+          # Registration is idempotent (setup skips it once the file is
+          # non-empty), so a host that can't reach api.crowdsec.net on first
+          # deploy fills the file in on a later start instead of wedging.
+          api.server.online_client.credentials_path = "/var/lib/crowdsec/state/online_api_credentials.yaml";
+        };
       };
     };
 
-    # Provide /etc/crowdsec/config.yaml. The 26.05 crowdsec module renders config to
-    # a STORE path and passes `-c` only to the daemon and its OWN cscli wrapper — it
-    # does NOT create /etc/crowdsec/config.yaml. But crowdsec-firewall-bouncer's
-    # register oneshot runs the RAW `cscli` with no `-c`, so it (and any ad-hoc
-    # `cscli` an operator runs — e.g. `cscli decisions list`) falls back to
-    # /etc/crowdsec/config.yaml and dies with "no such file or directory", failing
-    # switch-to-configuration and the whole fleet deploy (run 27428792380, krg-vault).
-    # Symlink the conventional path to the rendered config so default-path cscli
-    # resolves. Regenerating with the same `format.generate` call reproduces the
-    # daemon's EXACT store path (verified), so cscli reads the identical config.
-    environment.etc."crowdsec/config.yaml".source =
-      (pkgs.formats.yaml {}).generate "crowdsec.yaml" config.services.crowdsec.settings.general;
+    # crowdsec-setup is the 26.11 oneshot that runs `cscli hub update` (a NETWORK
+    # call to cdn-hub.crowdsec.net), installs the hub collections and registers
+    # LAPI/CAPI. It runs on every crowdsec start (crowdsec `wants` it), and the same
+    # activation batch restarts the resolver stack (resolvconf/nscd/sssd) — so a DNS
+    # blip mid-switch fails it. In 26.05 that work was crowdsec's own ExecStartPre
+    # and Restart= on the daemon healed it within ~50s; in 26.11 it is a separate
+    # oneshot with NO Restart=, so it would stay failed, the deploy's exit-4 settle
+    # check (deploy/deploy-nixos.sh) would see a failed unit after 120s, and the
+    # whole fleet deploy would stop. Retry it so it self-heals inside that window.
+    # Every step is idempotent (hub install/update are no-ops when current; both
+    # registrations are gated on their credential file being empty).
+    systemd.services.crowdsec-setup = {
+      startLimitIntervalSec = 300;
+      startLimitBurst = 10;
+      serviceConfig = {
+        Restart = "on-failure";
+        RestartSec = "15s";
+      };
+    };
 
-    # Seed an EMPTY online_api_credentials.yaml before the upstream
-    # crowdsec setup runs. WHY: setting capi.credentialsFile above puts
-    # `api.server.online_client.credentials_path` into config.yaml, and
-    # cscli EAGERLY loads that file on every command that loads the
-    # Local API. The file is only created by `cscli capi register` —
-    # but the upstream setup runs `cscli machine add` FIRST, which also
-    # loads the LAPI, so on a fresh host machine-add dies with
-    #   "failed to load Local API: loading online client credentials:
-    #    open .../online_api_credentials.yaml: no such file or directory"
-    # That fails crowdsec.service, and the firewall-bouncer-register
-    # service then fails downstream with 243/CREDENTIALS — the failure
-    # that rolled back PR #96.
-    #
-    # cscli treats a MISSING file as fatal but an EMPTY file as a soft
-    # "missing login field" warning, so pre-creating it breaks the
-    # bootstrap deadlock: machine-add warns+succeeds, then the setup's
-    # own `cscli capi register` fills in the real CAPI credentials.
-    #
-    # Create it the SAME way nixpkgs creates the state dir itself — a
-    # tmpfiles rule owned by `cfg.user`/`cfg.group` (see the upstream
-    # `10-crowdsec` `d` rules for stateDir/hubDir/...). That gets us all
-    # three properties at once, which two earlier attempts each missed:
-    #   * runs before any unit (tmpfiles is sysinit/activation), so the
-    #     file exists before crowdsec.service's cscli machine-add — a
-    #     crowdsec.service ExecStartPre can't, because nixpkgs hardcodes
-    #     `ExecStartPre = [ " " setupScript ]` and that leading " " reset
-    #     wipes any seed merged ahead of it (PR #123);
-    #   * owned by the crowdsec DYNAMIC user (same name → same uid that
-    #     BOTH crowdsec.service and crowdsec-firewall-bouncer-register run
-    #     as, per `User = config.services.crowdsec.user`), so a root-owned
-    #     seed's "permission denied" can't happen (PR #124);
-    #   * no StateDirectory= relocation — that turns /var/lib/crowdsec into
-    #     a DynamicUser /var/lib/private symlink and cscli then dies with
-    #     "mkdir /var/lib/crowdsec/state: file exists" (the #124 regression
-    #     this replaces). tmpfiles writes the real dir in place, exactly
-    #     like upstream's own stateDir rule.
-    # `f` creates the file only if absent (never truncates), so a populated
-    # creds file (post `capi register`) survives.
-    #
-    # SELF-CONTAIN the parent dir. On a FRESH /var/lib/crowdsec (a brand-new host,
-    # or a clean-slate recovery) the bare `f` did NOT land — its parent
-    # /var/lib/crowdsec/state didn't exist yet when tmpfiles ran, so the empty creds
-    # file was never created and cscli died on a missing online_api_credentials.yaml
-    # (krg-vault 26.05 bring-up, 2026-06-12). The earlier "works on a fresh host"
-    # claim only held because the state dir happened to persist from a prior deploy.
-    # Add a `d` for the parent in the SAME settings block — tmpfiles creates a
-    # directory before the file it contains — so the seed no longer depends on
-    # upstream's stateDir rule having run first.
-    # Fix the upstream crowdsec-update-hub.service (autoUpdateService).
-    # It runs `cscli hub update` as the unprivileged crowdsec DynamicUser
-    # (PrivateUsers + NoNewPrivileges), then
-    #   ExecStartPost = systemctl reload crowdsec.service
-    # That reload is a D-Bus call to PID 1 that needs root — as the
-    # sandboxed dynamic user polkit denies it ("Failed to reload
-    # crowdsec.service: Access denied", status 4/NOPERMISSION), the
-    # oneshot fails, switch-to-configuration exits 4, and the WHOLE fleet
-    # deploy aborts (run 27663630406, krg-vault). Prefix the reload with
-    # "+" so systemd runs just that one exec line with full privileges
-    # (User=/NoNewPrivileges/PrivateUsers et al. are not applied to a
-    # "+"-prefixed command) — exactly the privilege the reload needs. The
-    # `cscli hub update` ExecStart still runs sandboxed as the crowdsec
-    # user; only the reload is elevated.
-    #
-    # Use try-reload-or-restart, NOT reload: crowdsec.service defines no ExecReload,
-    # so `systemctl reload` fails with "Job type reload is not applicable for unit
-    # crowdsec.service" (status 3) → the oneshot fails and the deploy aborts AGAIN
-    # (run 27731137477, krg-vault). try-reload-or-restart reloads the unit if it
-    # supports reload and otherwise restarts it — either way crowdsec picks up the
-    # freshly-updated hub — and the `try-` form is a no-op when crowdsec isn't
-    # running, so it can never fail the activation.
+    # crowdsec-update-hub (autoUpdateService) reloads the daemon after the daily
+    # `cscli hub update`. Upstream 26.11 uses `+systemctl reload crowdsec.service`
+    # (the "+" elevation and the daemon's ExecReload are both upstream now — the two
+    # bugs that cost deploys in 26.05, runs 27663630406 and 27731137477). Keep
+    # try-reload-or-restart anyway: plain `reload` FAILS when crowdsec isn't running
+    # (e.g. mid-restart, or after a failed start), and that failed oneshot would turn
+    # into a red switch (exit 4). The `try-` form is a no-op in that case.
     systemd.services.crowdsec-update-hub.serviceConfig.ExecStartPost =
       lib.mkForce "+systemctl try-reload-or-restart crowdsec.service";
 
-    systemd.tmpfiles.settings."10-crowdsec-seed-capi" = let
-      credFile = config.services.crowdsec.settings.capi.credentialsFile;
-      owner = {
+    # Seed an EMPTY online_api_credentials.yaml before crowdsec-setup runs. cscli
+    # treats a MISSING online-credentials file as fatal whenever it loads the Local
+    # API, but an EMPTY one only as a soft "missing login field" warning — so on a
+    # fresh host the seed keeps every cscli call that loads the LAPI from dying
+    # before `cscli capi register` has written the real credentials (the 26.05
+    # bootstrap deadlock that rolled back PR #96). 26.11 runs `capi register`
+    # first, which should make this unnecessary; keep it as a cheap guard. The
+    # parent dir is upstream's data_dir (tmpfiles creates parents first). `f`
+    # never truncates, so registered credentials survive.
+    systemd.tmpfiles.settings."10-crowdsec-seed-capi" = {
+      ${config.services.crowdsec.settings.config.api.server.online_client.credentials_path}.f = {
         user = config.services.crowdsec.user;
         group = config.services.crowdsec.group;
+        mode = "0600";
       };
-    in {
-      ${builtins.dirOf credFile}.d = owner // {mode = "0700";};
-      ${credFile}.f = owner // {mode = "0600";};
+
+      # Sweep the 26.05 module's local-parser symlinks. 26.05 linked each
+      # generation's whitelist as s02-enrich/<storehash>-parsers-s02-enrich.yaml and
+      # never removed old ones, so every trusted.json change left another behind
+      # (krg-ldap, 2026-12-18: 26 such links, 20 already dangling into GC'd store
+      # paths, the other 2 duplicating the live whitelist). 26.11 writes the
+      # whitelist as 0-nixos-generated.yaml instead, so ALL legacy-named links are
+      # now dead weight — and a dangling parser file is a config-load hazard. `r`
+      # takes a glob and removes matching paths (dangling symlinks included); it
+      # cannot touch hub-installed parsers (those are named <parser>.yaml).
+      "/etc/crowdsec/parsers/s02-enrich/*-parsers-s02-enrich.yaml".r = {};
     };
+    # (26.05 also needed an environment.etc."crowdsec/config.yaml" shim so raw
+    # `cscli` — the bouncer's register oneshot, operators — found the config. 26.11
+    # creates /etc/crowdsec/config.yaml itself via tmpfiles, so the shim is gone;
+    # keeping it would fight upstream's tmpfiles symlink.)
   };
 }

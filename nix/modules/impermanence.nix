@@ -62,9 +62,10 @@ in {
     # root dataset is mounted. systemd initrd lets us express that with After=/
     # Before=; the scripted hook only gives "after device assembly", which races
     # the mount on some setups. This flips the host to systemd initrd (well
-    # supported in 25.11, fine with ZFS); if anything in early boot misbehaves,
-    # that's the first knob to check.
-    boot.initrd.systemd.enable = true;
+    # supported in 25.11, fine with ZFS). nixos-26.11 removed scripted stage 1
+    # entirely, so systemd initrd is now the only initrd and the old
+    # `boot.initrd.systemd.enable = true` line here was dropped (the option no
+    # longer exists).
 
     boot.initrd.systemd.services.rollback-root = {
       description = "Roll back ${cfg.rootSnapshot} (impermanence: blank / on boot)";
@@ -204,27 +205,30 @@ in {
           mode = "0700";
         };
 
-      files = [
-        "/etc/machine-id" # GOTCHA: stable host identity. Without it, journald +
-        # systemd treat every boot as a brand-new machine (new journal namespace,
-        # broken log continuity); some services key state off it.
+      files =
+        [
+          "/etc/machine-id" # GOTCHA: stable host identity. Without it, journald +
+          # systemd treat every boot as a brand-new machine (new journal namespace,
+          # broken log continuity); some services key state off it.
 
-        # SSH host keys — GOTCHA: regenerated every boot otherwise, so every client
-        # gets a MITM "REMOTE HOST IDENTIFICATION HAS CHANGED" warning on each
-        # reboot. ed25519 is the one base.nix mandates for *clients*; the rsa host
-        # key is kept too since sshd still offers it by default.
-        "/etc/ssh/ssh_host_ed25519_key"
-        "/etc/ssh/ssh_host_ed25519_key.pub"
-        "/etc/ssh/ssh_host_rsa_key"
-        "/etc/ssh/ssh_host_rsa_key.pub"
-
-        # AD machine keytab — GOTCHA: this IS the host's domain membership. Wiped =
-        # host drops out of KRG.LOCAL on every boot and SSSD breaks until re-joined.
-        # Won't exist until the one-time join/`samba-tool domain exportkeytab`
-        # (see docs/creating-a-user.md); persisting the path now is harmless (an
-        # empty placeholder) and correct for when the join lands.
-        "/etc/krb5.keytab"
-      ];
+          # SSH host keys — GOTCHA: regenerated every boot otherwise, so every client
+          # gets a MITM "REMOTE HOST IDENTIFICATION HAS CHANGED" warning on each
+          # reboot. ed25519 is the one base.nix mandates for *clients*; the rsa host
+          # key is kept too since sshd still offers it by default.
+          # Derived from services.openssh.hostKeys so a newly-defaulted key type is
+          # persisted automatically — nixos-26.11 added a hybrid post-quantum
+          # ML-DSA-44/Ed25519 host key (/etc/ssh/ssh_host_mldsa44_ed25519_key); a
+          # hand-written list would have regenerated it every boot.
+        ]
+        ++ concatMap (k: [k.path "${k.path}.pub"]) config.services.openssh.hostKeys
+        ++ [
+          # AD machine keytab — GOTCHA: this IS the host's domain membership. Wiped =
+          # host drops out of KRG.LOCAL on every boot and SSSD breaks until re-joined.
+          # Won't exist until the one-time join/`samba-tool domain exportkeytab`
+          # (see docs/creating-a-user.md); persisting the path now is harmless (an
+          # empty placeholder) and correct for when the join lands.
+          "/etc/krb5.keytab"
+        ];
     };
   };
 }

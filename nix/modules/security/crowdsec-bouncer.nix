@@ -85,42 +85,19 @@ in {
     # services.crowdsec-firewall-bouncer.* in the host config.
     services.crowdsec-firewall-bouncer.enable = true;
 
-    # Fix the first-deploy bootstrap race. Upstream marks the bouncer
-    # `requires = crowdsec-firewall-bouncer-register.service` but orders it
-    # only `after crowdsec.service`, NOT after the register oneshot. So on a
-    # host's FIRST activation the bouncer and register start in parallel, and
-    # the bouncer's `LoadCredential = API_KEY_FILE:.../api-key.cred` — the
-    # systemd CREDENTIALS setup step, which runs *before* ExecStartPre — can
-    # fire before register has minted that file, failing the unit with
-    #   "Failed to set up credentials: Protocol error" / 243/CREDENTIALS
-    # (observed on waiter and krg-ldap first deploys; a later manual restart
-    # always succeeds because by then register has finished). Add the missing
-    # ordering so the bouncer waits for the register oneshot to complete, and
-    # keep a bounded retry as a safety net for any residual race (e.g. the
-    # LAPI socket not yet accepting). Both are inert/harmless when
-    # registerBouncer is disabled.
-    systemd.services.crowdsec-firewall-bouncer = {
-      after =
-        lib.optional
-        config.services.crowdsec-firewall-bouncer.registerBouncer.enable
-        "crowdsec-firewall-bouncer-register.service";
-      serviceConfig = {
-        Restart = "on-failure";
-        RestartSec = "5s";
-      };
+    # Bounded retry as a safety net for a residual first-boot race (e.g. the LAPI
+    # socket not yet accepting when the bouncer first polls).
+    #
+    # Two 26.05-era workarounds were DROPPED with the 26.11 bump because upstream
+    # fixed both: (1) the bouncer is now ordered `after` the register oneshot
+    # (previously only `requires`, so its LoadCredential could race the minting of
+    # api-key.cred → 243/CREDENTIALS on first deploy); (2) the register oneshot no
+    # longer puts `crowdsec` in a DynamicUser StateDirectory (which relocated
+    # /var/lib/crowdsec under /var/lib/private and broke the agent) — it now uses a
+    # tmpfiles-created dir + ReadWritePaths, so DynamicUser = true is harmless.
+    systemd.services.crowdsec-firewall-bouncer.serviceConfig = {
+      Restart = "on-failure";
+      RestartSec = "5s";
     };
-
-    # nixos-26.05 flipped the upstream register oneshot to DynamicUser=true with a
-    # StateDirectory that INCLUDES `crowdsec`. Under DynamicUser, systemd relocates
-    # /var/lib/crowdsec → /var/lib/private/crowdsec — the exact relocation
-    # crowdsec.nix documents as fatal: the agent (static User=crowdsec) and cscli
-    # then can't find their state, and activation dies with
-    # `open /etc/crowdsec/config.yaml: no such file or directory` (deploy
-    # 27426691863, krg-vault). Force the static user back so its StateDirectory
-    # creates /var/lib/crowdsec as a real, crowdsec-owned dir (no /var/lib/private),
-    # shared with the agent — restoring the pre-26.05 behaviour. Drop once upstream
-    # stops putting `crowdsec` in the register's DynamicUser StateDirectory.
-    systemd.services.crowdsec-firewall-bouncer-register.serviceConfig.DynamicUser =
-      lib.mkForce false;
   };
 }
