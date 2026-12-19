@@ -328,9 +328,7 @@ in {
     # root that let the journal reach ~4 GB. Pin an absolute limit instead so it's
     # predictable regardless of disk size. mkDefault so a host that needs deeper
     # retention (e.g. a forensics box) can raise it.
-    services.journald.extraConfig = mkDefault ''
-      SystemMaxUse=1G
-    '';
+    services.journald.settings.Journal.SystemMaxUse = mkDefault "1G";
 
     nixpkgs.config.allowUnfree = true;
 
