@@ -22,8 +22,14 @@
 terraform {
   required_providers {
     authentik = {
-      source  = "goauthentik/authentik"
-      version = "~> 2026.0"
+      source = "goauthentik/authentik"
+      # Keep the provider on the SAME YEAR.MONTH line as the Authentik server image
+      # (nix/docker-compose/krg-prod/compose.authentik.yml). A newer provider expects
+      # API fields the older server does not return yet: provider 2026.11 against
+      # server 2026.8.5 failed every policy/user read ("no value given for required
+      # property last_updated / password_locked") and took Phase 3 red. Bump this
+      # together with the server's month upgrade, never ahead of it.
+      version = "~> 2026.8.0"
     }
     vault = {
       source  = "hashicorp/vault"
