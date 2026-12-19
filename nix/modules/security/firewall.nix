@@ -438,6 +438,13 @@ in {
       networking.nftables.enable = true;
 
       networking.firewall = {
+        # Strict reverse-path filtering (anti-spoofing). nixos-26.11 changed the
+        # upstream default to "loose" to match systemd; the fleet ran strict through
+        # 26.05 and is flat public (no NAT in front, see trusted.json), so keep it —
+        # an OS upgrade should not silently loosen ingress posture. A host that
+        # genuinely needs asymmetric routing can override (mkDefault).
+        checkReversePath = mkDefault true;
+
         # The globally-open list is THE only place we add ports without a
         # source filter. Both publicPorts and allowedTCPPorts land here
         # (CrowdSec is the policy layer that distinguishes them at runtime

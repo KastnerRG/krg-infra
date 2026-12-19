@@ -91,7 +91,8 @@ in {
       freetype
       fontconfig
       glib
-      gtk2
+      # (gtk2 dropped at the 26.11 bump: marked broken there, removed in 27.05.
+      # Current Vivado (Java) and Vitis (GTK3/Electron) GUIs do not load GTK2.)
       gtk3
 
       # Claude said Vivado/Vitis need these

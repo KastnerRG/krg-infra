@@ -66,6 +66,37 @@ in {
     # Replaces nvidia-container-toolkit_ubuntu.yaml (apt install)
     hardware.nvidia-container-toolkit.enable = true;
 
+    # A driver bump only takes effect on REBOOT. `switch` puts the new userspace
+    # (libnvidia-ml etc.) live at once while the OLD kernel module stays loaded, so
+    # the CDI generator dies with NVML "Driver/library version mismatch". That one
+    # failed unit makes switch-to-configuration exit 4 → the fleet deploy stops at
+    # this host (blocking every later host and all tofu targets) and the nightly
+    # autoUpgrade leaves a red unit behind — observed 2026-12-12..16 on waiter after
+    # 595.71.05 → 595.112.07, and it would recur on every driver bump (e.g. the
+    # nixos-26.11 595 → 620 jump). Regenerating the spec in that state is pointless.
+    #
+    # So: skip (ExecCondition → unit "skipped", not "failed", and docker.service's
+    # Requires= on it is still satisfied) while the loaded module's version differs
+    # from the configured driver, and KEEP the previous /run/cdi spec across the
+    # restart (RuntimeDirectoryPreserve). That spec points at the still-loaded
+    # driver's userspace (GC-rooted by /run/booted-system), so GPU containers keep
+    # working until the reboot; on boot the versions match and the spec is
+    # regenerated normally. Host-native CUDA (via /run/opengl-driver) still sees the
+    # new userspace and fails until the reboot — that needs a reboot window, which
+    # this guard does not remove. If the module isn't loaded at all, run as usual.
+    systemd.services.nvidia-container-toolkit-cdi-generator.serviceConfig = {
+      RuntimeDirectoryPreserve = "yes";
+      ExecCondition = let
+        want = config.hardware.nvidia.package.version;
+      in "${pkgs.writeShellScript "nvidia-cdi-driver-match" ''
+        f=/proc/driver/nvidia/version
+        [ -r "$f" ] || exit 0
+        if ${pkgs.gnugrep}/bin/grep -qF -- ' ${want} ' "$f"; then exit 0; fi
+        echo "NVIDIA kernel module $(${pkgs.gnugrep}/bin/grep -oE '[0-9]+\.[0-9]+(\.[0-9]+)?' "$f" | ${pkgs.coreutils}/bin/head -n1) is loaded but the configured driver is ${want}: reboot pending. Keeping the existing CDI spec."
+        exit 1
+      ''}";
+    };
+
     hardware.graphics = {
       enable = true;
       enable32Bit = true;
