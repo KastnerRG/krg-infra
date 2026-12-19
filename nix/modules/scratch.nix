@@ -548,8 +548,20 @@ in {
               # rather than deleting locals it can't archive.
               unitConfig.RequiresMountsFor = [proj.mountPoint proj.overflow.coldMountPoint];
               path = [config.boot.zfs.package pkgs.coreutils];
+              # A sweep can run for a DAY OR MORE when the pool is over its high-water mark
+              # (2026-12-19: a 38 h run). If a switch changes this unit, NixOS would by
+              # default stop the run and START it again, and switch-to-configuration then
+              # waits for that oneshot's start job. That blocked waiter's NixOS 26.11
+              # switch, and with it Deploy fleet's Phase 2. So a switch leaves a running
+              # sweep alone; the new code takes effect at the next timer run.
+              restartIfChanged = false;
               serviceConfig = {
                 Type = "oneshot";
+                # Being stopped mid-sweep (shutdown, or by hand) is a normal event, not a
+                # failure: the mover is fail-closed (copy → verify → swap; a local file is
+                # never unlinked before its NFS copy verifies). So a SIGTERM exit doesn't
+                # leave the unit "failed".
+                SuccessExitStatus = "SIGTERM";
                 # argv list + escapeSystemdExecArgs so any special characters in the args
                 # are handled safely by systemd's parser. (Whitespace in mountPoint/
                 # coldMountPoint is separately rejected at eval time by assertions above.)
