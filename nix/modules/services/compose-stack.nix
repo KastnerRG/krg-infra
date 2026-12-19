@@ -265,7 +265,7 @@ in {
               if stack.reloadOnChange
               then [
                 "${config.systemd.package}/bin/systemd-tmpfiles --create --prefix=${stack.workingDirectory}"
-                "${composeReload}/bin/compose-reload --timeout ${toString stack.handoffTimeoutSec} --drain ${toString stack.handoffDrainSec} --state ${reloadStateDir}/${name}.json --${composeCmd stack}"
+                "${composeReload}/bin/compose-reload --timeout ${toString stack.handoffTimeoutSec} --drain ${toString stack.handoffDrainSec} --state ${reloadStateDir}/${name}.json -- ${composeCmd stack}"
               ]
               else
                 pkgs.writeShellScript "reload-${name}" ''
