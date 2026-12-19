@@ -11,10 +11,10 @@
 #
 # AUTH — fully declarative, no hand-configured remote (same mTLS-over-fleet-PKI model
 # as terraform/temporal). deploy-tofu.sh mints a short-lived CLIENT cert from OpenBao
-# (pki_int/issue/incus-client) each apply and writes client.crt/client.key into an
+# (pki_incus/issue/incus-client) each apply and writes client.crt/client.key into an
 # EPHEMERAL config dir (TF_VAR_incus_config_dir) — nothing in a user's ~/.config.
-# krg-nat trusts that cert because its cert chains to the fleet CA, which the krg.incus
-# nix module installs as Incus's server.ca with core.trust_ca_certificates=true — so
+# krg-nat trusts that cert because it is directly signed by the dedicated pki_incus CA
+# (terraform/openbao pki.tf), which the krg.incus nix module installs as Incus's server.ca with core.trust_ca_certificates=true — so
 # there is NO per-cert `incus config trust add`. `accept_remote_certificate` trusts
 # krg-nat's server cert on the trusted internal segment. The API is ucsd+ops-restricted
 # at the firewall (nix module) and OIDC-gated for humans; this cert is the machine

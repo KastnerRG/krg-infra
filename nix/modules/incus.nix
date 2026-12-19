@@ -37,15 +37,29 @@ with lib; let
   defaultApiSources =
     map (e: e.cidr) (trusted.ipsets.ucsd ++ (trusted.ipsets.ops or []));
 
-  # The fleet OpenBao CA (public trust anchor, committed at nix/keys/krg-pki-ca.pem;
-  # same file base.nix puts in the system trust store). Placed as Incus's `server.ca`
-  # so krg-nat runs in PKI mode + trusts machine clients whose cert chains to it —
-  # e.g. the terraform/incus provider's cert, minted from pki_int/issue/incus-client
+  # The CA placed as Incus's `server.ca`, so krg-nat runs in PKI mode + trusts machine
+  # clients whose cert it signed —
+  # e.g. the terraform/incus provider's cert, minted from pki_incus/issue/incus-client
   # by deploy-tofu.sh. That removes the per-cert `incus config trust add` drift. Guard
   # on pathExists so a checkout WITHOUT the PEM still evaluates (CA trust is then off,
   # falling back to per-cert trust). Additive: individually-trusted certs (a human's
   # browser cert / the coming OIDC) still work.
-  caFile = ../keys/krg-pki-ca.pem;
+  #
+  # PREFER the dedicated Incus client CA (terraform/openbao pki.tf `pki_incus`) once its
+  # public cert is committed. Incus trusts a client iff the cert is DIRECTLY signed by
+  # server.ca (no chain building) and treats it as full admin, so server.ca must be a CA
+  # that signs nothing but Incus admin identities. The fleet ROOT stopped working with
+  # Incus 7.6+ (it signs only intermediates; 7.5 accepted the client's intermediate
+  # riding along in its unauthenticated chain — a hole upstream closed), and pki_int
+  # would make every lab cert (incl. tenant VMs') an Incus admin. Until the PEM lands,
+  # keep the old file so this change is a no-op on krg-nat. Incus reads only the FIRST
+  # PEM block of server.ca, so the file must be exactly that one CA cert
+  # (`bao read -field=certificate pki_incus/cert/ca`).
+  incusCaFile = ../keys/krg-incus-client-ca.pem;
+  caFile =
+    if builtins.pathExists incusCaFile
+    then incusCaFile
+    else ../keys/krg-pki-ca.pem;
   haveCa = builtins.pathExists caFile;
 in {
   options.krg.incus = {

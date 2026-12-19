@@ -25,11 +25,15 @@ Same mTLS-over-fleet-PKI model as `terraform/temporal` — **nothing is set up b
 nothing lives in a user's `~/.config/incus`:
 
 - `deploy/deploy-tofu.sh` mints a short-lived **client cert** from OpenBao
-  (`pki_int/issue/incus-client`) on every apply and writes `client.crt`/`client.key`
+  (`pki_incus/issue/incus-client`) on every apply and writes `client.crt`/`client.key`
   into an ephemeral dir, passed to the provider via `config_dir` (`TF_VAR_incus_config_dir`).
-- `krg-nat` **trusts the fleet CA**: the `krg.incus` nix module installs it as Incus's
-  `server.ca` and sets `core.trust_ca_certificates=true`, so any fleet-signed client cert
-  is accepted — **no per-cert `incus config trust add`**.
+- `krg-nat` **trusts the dedicated Incus client CA** (`pki_incus`, terraform/openbao
+  `pki.tf`, committed as `nix/keys/krg-incus-client-ca.pem`): the `krg.incus` nix module
+  installs it as Incus's `server.ca` and sets `core.trust_ca_certificates=true`, so any
+  cert it signed is accepted as **full admin** — **no per-cert `incus config trust add`**.
+  Incus 7.6+ verifies only the leaf's *direct* signature against `server.ca` (the
+  presented chain is ignored), which is why this is a dedicated intermediate that signs
+  nothing but Incus admin identities, not the fleet root or `pki_int`.
 - The **server** direction is a real **pin**, not TOFU: `krg-nat-server.crt` in this
   directory is krg-nat's Incus server certificate, committed to git, and deploy-tofu.sh
   copies it to `servercerts/krg-nat.crt` in that same ephemeral dir. Required, not

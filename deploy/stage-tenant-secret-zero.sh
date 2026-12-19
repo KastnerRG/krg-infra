@@ -67,7 +67,7 @@ VAULT_TOKEN="$(bao write -field=token auth/approle/login \
   || { echo "ERROR: OpenBao AppRole login failed" >&2; exit 1; }
 export VAULT_TOKEN
 
-icj="$(bao write -format=json pki_int/issue/incus-client common_name=krg-deploy ttl=1h)" \
+icj="$(bao write -format=json pki_incus/issue/incus-client common_name=krg-deploy ttl=1h)" \
   || { echo "ERROR: could not issue incus-client cert (is the openbao target applied?)" >&2; exit 1; }
 
 INCUS_CONF="$(mktemp -d)"
