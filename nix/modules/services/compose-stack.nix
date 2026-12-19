@@ -7,6 +7,13 @@
 with lib; let
   cfg = config.krg.composeStacks;
 
+  # compose-reload's per-stack mount fingerprints. Kept OUT of the working directory:
+  # a working directory can be someone else's tree (e4e-roster's is the roster git
+  # checkout, whose deploy refuses an untracked file), and this is our bookkeeping.
+  reloadStateDir = "/var/lib/krg/compose-reload";
+  # Where the state used to be written. Removed by tmpfiles so old hosts converge.
+  legacyReloadState = stack: "${stack.workingDirectory}/.compose-reload-state.json";
+
   stackOpts = {name, ...}: {
     options = {
       description = mkOption {
@@ -168,11 +175,16 @@ in {
       cfg;
 
     # Ensure working directories and .secrets/ subdirectories exist
-    systemd.tmpfiles.rules = flatten (mapAttrsToList (name: stack: [
-        "d ${stack.workingDirectory}         0750 root docker -"
-        "d ${stack.workingDirectory}/.secrets 0700 root root   -"
-      ])
-      cfg);
+    systemd.tmpfiles.rules =
+      ["d ${reloadStateDir} 0700 root root -"]
+      ++ flatten (mapAttrsToList (name: stack: [
+          "d ${stack.workingDirectory}         0750 root docker -"
+          "d ${stack.workingDirectory}/.secrets 0700 root root   -"
+          # One-time cleanup of the pre-${reloadStateDir} location (harmless once gone).
+          "r ${legacyReloadState stack}"
+          "r ${legacyReloadState stack}.tmp"
+        ])
+        cfg);
 
     systemd.services = mkMerge [
       # One oneshot per external Docker network
@@ -253,7 +265,7 @@ in {
               if stack.reloadOnChange
               then [
                 "${config.systemd.package}/bin/systemd-tmpfiles --create --prefix=${stack.workingDirectory}"
-                "${composeReload}/bin/compose-reload --timeout ${toString stack.handoffTimeoutSec} --drain ${toString stack.handoffDrainSec} --state ${stack.workingDirectory}/.compose-reload-state.json -- ${composeCmd stack}"
+                "${composeReload}/bin/compose-reload --timeout ${toString stack.handoffTimeoutSec} --drain ${toString stack.handoffDrainSec} --state ${reloadStateDir}/${name}.json --${composeCmd stack}"
               ]
               else
                 pkgs.writeShellScript "reload-${name}" ''

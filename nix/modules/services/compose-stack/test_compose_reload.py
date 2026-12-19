@@ -730,3 +730,12 @@ def test_a_hung_dry_run_fails_the_reload_instead_of_blocking(monkeypatch):
         pass
     else:
         raise AssertionError("a hung dry run must raise, not wait")
+
+
+def test_save_state_creates_its_directory_and_round_trips(tmp_path):
+    # The state lives in its own directory (not the stack's working dir), which may
+    # not exist yet on the reload that first uses it.
+    path = tmp_path / "compose-reload" / "stack.json"
+    cr.save_state(str(path), {"web": ["/a"]})
+    assert cr.load_state(str(path)) == {"web": ["/a"]}
+    assert not (tmp_path / "compose-reload" / "stack.json.tmp").exists()
