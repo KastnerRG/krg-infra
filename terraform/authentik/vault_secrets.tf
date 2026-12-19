@@ -210,3 +210,12 @@ resource "vault_kv_secret_v2" "fishsense_oidc_mobile" {
     issuer_url = "${var.authentik_url}/application/o/${authentik_application.fishsense_mobile.slug}/"
   })
 }
+
+# OpenBao's own OIDC login (human `bao login -method=oidc`): the client secret is
+# minted by terraform/secrets (openbao.tf) and read here to set on the provider in
+# applications_krg.tf; terraform/openbao reads the same entry for the auth backend.
+# krg-deploy's policy already grants read on authentik-managed/* .
+data "vault_kv_secret_v2" "openbao_oidc" {
+  mount = "secret"
+  name  = "krg-prod/authentik-managed/openbao-oidc"
+}

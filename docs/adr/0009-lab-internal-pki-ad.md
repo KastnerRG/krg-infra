@@ -57,6 +57,10 @@ managed CA rather than literal per-service self-signed certs.
   (`terraform/openbao/ldap.tf`); **AD group membership** authorizes which roles they
   may issue (`var.pki_ad_group_roles`). This reuses AD as the single authority — no
   cert-only ACL — and hands no one a machine's AppRole secret.
+  *Amended 2026-12:* the `ldap` method was replaced by Authentik OIDC
+  (`terraform/openbao/oidc.tf`) when OpenBao 2.7 removed it; AD groups still
+  authorize, now via the `groups` claim of AD-synced Authentik groups (direct
+  membership only). See `docs/pki-ad-integration.md`.
 
 ### 4. Certs carry AD identity, PKINIT-ready
 

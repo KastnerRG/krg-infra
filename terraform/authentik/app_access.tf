@@ -25,6 +25,10 @@ locals {
     # (confirmed live). This gate is what limits that to Domain Admins — do NOT remove it
     # without a replacement authorizer. Project-scoped non-admin access is tracked in #417.
     incus = ["Domain Admins"]
+    # OpenBao human login: exactly the AD groups terraform/openbao maps to PKI policies
+    # (var.pki_ad_group_roles) — keep the two lists in step. Anyone else would only get
+    # a useless default-policy token, so don't hand them one at all.
+    openbao = ["Domain Admins", "Temporal Users"]
     # Superset gates in-app roles on the same three groups via its OIDC `groups`
     # claim (AUTH_ROLES_MAPPING); a FishSense member without a role group gets no
     # Superset role, so scope the tile/launch to exactly the role-holders. OR-ed
@@ -51,6 +55,7 @@ locals {
     fleet               = authentik_application.fleet.uuid
     proxmox             = authentik_application.proxmox.uuid
     incus               = authentik_application.incus.uuid
+    openbao             = authentik_application.openbao.uuid
     fishsense_analytics = authentik_application.fishsense_analytics.uuid
     fishsense_oauth     = authentik_application.fishsense_oauth.uuid
     fishsense_mobile    = authentik_application.fishsense_mobile.uuid

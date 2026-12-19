@@ -298,6 +298,48 @@ resource "authentik_application" "temporal" {
   open_in_new_tab   = true
 }
 
+# ── OpenBao (human login) ──────────────────────────────────────────────────────
+# OpenBao 2.7 (nixos-26.11) dropped its built-in LDAP auth, so humans now log in to
+# OpenBao through Authentik: `bao login -method=oidc` (CLI, loopback callback on
+# localhost:8250) or the web UI at krg-vault.ucsd.edu:8200/ui. OpenBao maps the stock
+# `profile` scope's `groups` claim (AD group names, synced by the LDAP source) onto
+# its PKI issuance policies — terraform/openbao/oidc.tf. Confidential client: the
+# secret is minted by terraform/secrets and read back here. Access is gated to the
+# AD groups OpenBao actually maps (app_access.tf), so nobody else even gets a token.
+#
+# grant_types is set EXPLICITLY: the goauthentik provider sends it only when
+# non-empty and a NEW provider otherwise defaults to an empty set → every authorize
+# fails "Invalid grant_type for provider". signing_key: OpenBao verifies the ID token
+# against jwks_uri (RS256); without it Authentik serves HS256 + an empty JWKS.
+resource "authentik_provider_oauth2" "openbao" {
+  name               = "Provider for OpenBao"
+  client_id          = "openbao"
+  client_secret      = data.vault_kv_secret_v2.openbao_oidc.data["client_secret"]
+  authorization_flow = data.authentik_flow.default_authorization.id
+  invalidation_flow  = data.authentik_flow.default_invalidation.id
+  grant_types        = ["authorization_code", "refresh_token"]
+  allowed_redirect_uris = [
+    { matching_mode = "strict", redirect_uri_type = "authorization", url = "http://localhost:8250/oidc/callback" },
+    { matching_mode = "strict", redirect_uri_type = "authorization", url = "https://krg-vault.ucsd.edu:8200/ui/vault/auth/oidc/oidc/callback" },
+  ]
+  property_mappings      = local.std_scopes
+  signing_key            = data.authentik_certificate_key_pair.default.id
+  sub_mode               = "hashed_user_id"
+  access_token_validity  = "minutes=60"
+  refresh_token_validity = "days=1"
+}
+
+resource "authentik_application" "openbao" {
+  name              = "OpenBao"
+  slug              = "openbao"
+  protocol_provider = authentik_provider_oauth2.openbao.id
+  meta_launch_url   = "https://krg-vault.ucsd.edu:8200/ui/"
+  meta_description  = "Lab secrets + PKI (mint your own client certs)"
+  meta_icon         = "krg-icons/openbao.svg"
+  group             = "KRG Services"
+  open_in_new_tab   = true
+}
+
 # ── Proxmox ────────────────────────────────────────────────────────────────────
 # LINK-ONLY tile (no provider). Proxmox auth does NOT go through Authentik OIDC —
 # the PVE web UI + the Proxmox mobile/CLI apps can't do the OIDC browser-redirect

@@ -165,7 +165,7 @@ resource "vault_pki_secret_backend_role" "host" {
 # otherName SAN (OID 1.3.6.1.4.1.311.20.2.3 — the AD/PKINIT UPN extension), so the
 # cert IS the AD principal and downstream mTLS authz keys off AD group membership
 # instead of a parallel cert-only namespace. Issued via the AD-group-gated policies
-# in ldap.tf: a user logs into OpenBao with their KRG.LOCAL account and mints their
+# in oidc.tf: a user logs into OpenBao with their KRG.LOCAL account (via Authentik) and mints their
 # own short-lived cert. SANs are deliberately PKINIT-ready (if cert-based Kerberos
 # logon lands later, no re-issue needed). Client-only + short TTL (re-minted at use).
 resource "vault_pki_secret_backend_role" "user" {
