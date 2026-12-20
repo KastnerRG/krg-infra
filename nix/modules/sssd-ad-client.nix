@@ -276,6 +276,29 @@ in {
     # `adcli testjoin` gate (read-only, after hardening), not by breaking the switch.
     systemd.services.sssd.unitConfig.ConditionPathExists = "/etc/krb5.keytab";
 
+    # Retry a slow start instead of staying down. sssd's monitor gives its AD provider a
+    # few seconds to come up, then exits 1 ("Providers did not start in time!"). Upstream
+    # only has Restart=on-abnormal, which ignores a clean non-zero exit, so sssd stayed
+    # DOWN, and with sssd down PAM denies every SSH login, break-glass krg-admin included
+    # ([[break-glass-not-resilient-to-sssd-down]]). Hit on 2026-12-19: a fabricant reboot
+    # booted all six VMs at once (host load ~12), and krg-deploy, krg-prod, e4e-prod and
+    # krg-nat all lost sssd until it was restarted through the guest agent. on-failure
+    # retries that. The limit is loose enough for a slow boot (each try is ~15 s) and
+    # still stops a host that's really broken, instead of looping forever. Unjoined hosts
+    # are unaffected: the keytab condition above skips sssd, which is not a failure.
+    # mkForce: upstream's sssd module sets Restart=on-abnormal and StartLimitBurst=5 /
+    # IntervalSec=50s itself.
+    systemd.services.sssd = {
+      unitConfig = {
+        StartLimitIntervalSec = mkForce "600";
+        StartLimitBurst = mkForce 10;
+      };
+      serviceConfig = {
+        Restart = mkForce "on-failure"; # upstream: on-abnormal
+        RestartSec = "10s";
+      };
+    };
+
     # NOTE: key-only AD login depends on sshd's AuthorizedKeysCommand, which upstream's
     # sshAuthorizedKeysIntegration installs as a `#!/bin/sh` wrapper at
     # /etc/ssh/authorized_keys_command. /bin/sh is served by the envfs FUSE mount
