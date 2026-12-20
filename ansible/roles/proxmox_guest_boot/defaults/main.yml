@@ -1,0 +1,12 @@
+# proxmox_guest_boot — declare each guest's start-at-boot and boot order, so a
+# hypervisor reboot brings the whole fleet back in dependency order. Before this,
+# only krg-ldap/krg-vault/krg-deploy had `onboot` (hand-set at creation); krg-prod,
+# e4e-prod and krg-nat stayed OFF after a host reboot (found 2026-12-19).
+#
+# Schema (host_vars). `name` is a GUARD: the role fails if the VMID's live name
+# differs, so a reused/renumbered VMID is never reconfigured by mistake.
+#   proxmox_guest_boot:
+#     - { vmid: 100, name: krg-ldap, onboot: true, order: 1, up: 30 }
+# `order` = startup order (shutdown runs in reverse); `up` = seconds to wait after
+# starting this guest before starting the next (optional).
+proxmox_guest_boot: []

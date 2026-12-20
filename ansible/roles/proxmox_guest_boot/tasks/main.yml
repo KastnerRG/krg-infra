@@ -1,0 +1,40 @@
+# Reconcile `onboot` + `startup` on existing guests. Only writes on drift. Neither
+# option touches a running guest: they're read by PVE's start-at-boot, not hotplugged.
+- name: Read each guest's config
+  ansible.builtin.command: "qm config {{ item.vmid }}"
+  loop: "{{ proxmox_guest_boot }}"
+  loop_control:
+    label: "{{ item.vmid }} ({{ item.name }})"
+  register: guest_cfg
+  changed_when: false # read-only; fails if the VMID doesn't exist
+  check_mode: false
+
+# `qm config` prints one `key: value` per line; `live` is that as a dict.
+- name: Assert each VMID is the guest we think it is
+  vars:
+    live: "{{ dict(r.stdout_lines | map('split', ': ', 1)) }}"
+  ansible.builtin.assert:
+    that:
+      - "live.name | default('') == r.item.name"
+    fail_msg: >-
+      VMID {{ r.item.vmid }} is named {{ live.name | default('(none)') }}, not
+      {{ r.item.name }}: refusing to change its boot config. Fix proxmox_guest_boot
+      in host_vars.
+    quiet: true
+  loop: "{{ guest_cfg.results }}"
+  loop_control:
+    loop_var: r
+    label: "{{ r.item.vmid }} ({{ r.item.name }})"
+
+- name: Set onboot + startup order
+  vars:
+    live: "{{ dict(r.stdout_lines | map('split', ': ', 1)) }}"
+    want_onboot: "{{ '1' if (r.item.onboot | default(true)) else '0' }}"
+    want_startup: "{{ 'order=' ~ r.item.order ~ ((',up=' ~ r.item.up) if r.item.up is defined else '') }}"
+  ansible.builtin.command: "qm set {{ r.item.vmid }} --onboot {{ want_onboot }} --startup {{ want_startup }}"
+  changed_when: true # only runs on drift (the `when` below)
+  when: "(live.onboot | default('0')) != want_onboot or (live.startup | default('')) != want_startup"
+  loop: "{{ guest_cfg.results }}"
+  loop_control:
+    loop_var: r
+    label: "{{ r.item.vmid }} ({{ r.item.name }}) onboot={{ want_onboot }} startup={{ want_startup }}"
