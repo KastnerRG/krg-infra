@@ -22,13 +22,29 @@
 # also gates the app to exactly the groups in var.pki_ad_group_roles (app_access.tf).
 # APPLY ORDER: secrets + authentik (both CD) must have run first, so the KV entry and
 # the provider exist before this workspace's oidc_discovery_url / secret read.
+#
+# KEPT OUT OF STATE: the secret is read EPHEMERALLY and handed to the backend's
+# WRITE-ONLY oidc_client_secret_wo, so it never lands in this workspace's state or
+# plan (the deprecated `data "vault_kv_secret_v2"` stored the whole entry). The
+# provider sends the _wo value on every config write while _wo_version is set, so an
+# unrelated change to the backend still re-sends the current secret.
+# ROTATION: after secrets + authentik have applied the new secret, bump
+# openbao_oidc_secret_version below and apply. A write-only value is invisible to the
+# plan, so without the bump the backend would keep the old secret.
 
-data "vault_kv_secret_v2" "openbao_oidc" {
+ephemeral "vault_kv_secret_v2" "openbao_oidc" {
   mount = "secret"
   name  = "krg-prod/authentik-managed/openbao-oidc"
 }
 
 locals {
+  # Not a secret, and NOT read from the KV entry: an ephemeral value can't feed the
+  # plain oidc_client_id / bound_audiences arguments. It must match client_id in
+  # terraform/secrets/openbao.tf and terraform/authentik/applications_krg.tf.
+  openbao_oidc_client_id = "openbao"
+  # Bump on every client-secret rotation (see ROTATION above).
+  openbao_oidc_secret_version = 1
+
   openbao_oidc_issuer = "${var.authentik_url}/application/o/openbao/"
   openbao_oidc_redirect_uris = [
     "http://localhost:8250/oidc/callback",                              # `bao login -method=oidc` (CLI loopback)
@@ -42,11 +58,12 @@ resource "vault_jwt_auth_backend" "oidc" {
   description = "Authentik OIDC (AD-synced groups) — human login; authorizes PKI cert issuance"
 
   # Authentik's issuer carries a trailing slash; discovery must match it exactly.
-  oidc_discovery_url = local.openbao_oidc_issuer
-  oidc_client_id     = data.vault_kv_secret_v2.openbao_oidc.data["client_id"]
-  oidc_client_secret = data.vault_kv_secret_v2.openbao_oidc.data["client_secret"]
-  bound_issuer       = local.openbao_oidc_issuer
-  default_role       = "ad-user"
+  oidc_discovery_url            = local.openbao_oidc_issuer
+  oidc_client_id                = local.openbao_oidc_client_id
+  oidc_client_secret_wo         = ephemeral.vault_kv_secret_v2.openbao_oidc.data["client_secret"]
+  oidc_client_secret_wo_version = local.openbao_oidc_secret_version
+  bound_issuer                  = local.openbao_oidc_issuer
+  default_role                  = "ad-user"
 
   tune {
     # Show the method on the UI login page (it's unusable if hidden).
@@ -63,7 +80,7 @@ resource "vault_jwt_auth_backend_role" "ad_user" {
   role_type = "oidc"
 
   allowed_redirect_uris = local.openbao_oidc_redirect_uris
-  bound_audiences       = [data.vault_kv_secret_v2.openbao_oidc.data["client_id"]]
+  bound_audiences       = [local.openbao_oidc_client_id]
   oidc_scopes           = ["profile", "email"] # `openid` is implicit; profile carries `groups`
 
   # Entity alias = the AD username (Authentik's `preferred_username`), so tokens,
