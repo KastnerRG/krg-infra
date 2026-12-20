@@ -1,0 +1,390 @@
+# krg.llm — a local LLM server on a compute host (waiter): llama-swap in front of a
+# pinned CUDA llama.cpp, serving an OpenAI-compatible API on LOOPBACK only.
+#
+# Shape:
+#   - llama-swap (nixpkgs service) owns the port and starts/stops one llama-server per
+#     model ON DEMAND; a model unloads after `ttl` idle seconds, which hands its GPUs
+#     back to researchers. Cold starts are accepted (weights stay hot in page cache).
+#   - Each model is pinned to explicit GPUs (CUDA_VISIBLE_DEVICES). Researchers'
+#     default `cuda:0` starts at the LOW end, so models are placed from the HIGH end.
+#   - Weights live on node-local NVMe (`modelDir`, default /local/llm — off the
+#     impermanence rollback, never overflowed like /scratch). They are NOT nix store
+#     paths (tens of GB each); `llm-model-fetch` downloads them from Hugging Face at a
+#     pinned commit and verifies each file's sha256 before publishing it.
+#
+# Access: loopback only, no API key (yet). Anyone logged into the host can reach the
+# port; that was accepted for the single-user start. Reach it from a laptop with
+#   ssh -N -L 11080:127.0.0.1:11080 waiter
+# then point clients at http://localhost:11080/v1 (llama-server's own chat UI is at
+# http://localhost:11080/upstream/<model>/). See docs/llm-server.md.
+#
+# DEPLOY SAFETY (CLAUDE.md "merging IS applying"):
+#   - Nothing here runs unless `krg.llm.enable`.
+#   - The model download is NOT started by a switch: a timer starts it shortly after
+#     activation/boot, so a slow or failed download can never fail the switch (and
+#     with it the fleet deploy). llama-swap itself only starts its proxy at boot; no
+#     model is loaded until the first request.
+#   - Between an NVIDIA driver bump and the reboot, host CUDA can't work; llama-swap
+#     is SKIPPED then (krg.nvidia.driverMatch), not failed — same guard as the CDI
+#     generator and display manager.
+{
+  config,
+  lib,
+  pkgs,
+  ...
+}:
+with lib; let
+  cfg = config.krg.llm;
+
+  nvidiaOn = config.krg.nvidia.enable or false;
+
+  # --- llama.cpp ----------------------------------------------------------------
+  # nixpkgs' llama-cpp (1.0.0, build 12359) predates both models' architectures, so
+  # pin a newer upstream build tag. Build only for the host's GPU generation
+  # (cudaArchitectures): every extra arch multiplies the (long) CUDA kernel build.
+  #
+  # The chat UI: upstream moved it to ui/apps/chat (a multi-package npm workspace) and
+  # otherwise downloads a prebuilt copy at build time, which the sandbox can't do. So
+  # skip npm and drop upstream's published prebuilt UI for the same build tag into
+  # ui/apps/chat/dist, which scripts/ui-assets.cmake embeds first ("priority 1").
+  # Its hash equals upstream's own dist.tar.gz.sha256 for that tag.
+  llamaUi = pkgs.fetchurl {
+    name = "llama-ui-b${toString cfg.llamaCpp.build}-dist.tar.gz";
+    url = "https://huggingface.co/buckets/ggml-org/llama-ui/resolve/b${toString cfg.llamaCpp.build}/dist.tar.gz?download=true";
+    hash = cfg.llamaCpp.uiHash;
+  };
+
+  llamaCpp = let
+    base = pkgs.llama-cpp.override {cudaSupport = true;};
+  in
+    base.overrideAttrs (old: {
+      version = "0-b${toString cfg.llamaCpp.build}";
+      src = pkgs.fetchFromGitHub {
+        owner = "ggml-org";
+        repo = "llama.cpp";
+        tag = "b${toString cfg.llamaCpp.build}";
+        hash = cfg.llamaCpp.hash;
+      };
+      # No npm: see llamaUi above. (With __structuredAttrs every attribute is a build
+      # input, so npmDeps must go too, not just its hook.)
+      nativeBuildInputs = filter (p: !(elem p [pkgs.nodejs_latest pkgs.npmHooks.npmConfigHook])) old.nativeBuildInputs;
+      npmDeps = null;
+      npmRoot = null;
+      npmDepsHash = null;
+      # Newer ggml-cuda includes <nvml.h> (it dlopen()s libnvidia-ml.so.1 at run
+      # time, from the driver, so only the header is needed at build time).
+      buildInputs = old.buildInputs ++ [pkgs.cudaPackages.cuda_nvml_dev];
+      preConfigure = ''
+        mkdir -p ui/apps/chat/dist
+        tar -xzf ${llamaUi} -C ui/apps/chat/dist
+        test -f ui/apps/chat/dist/index.html
+      '';
+      cmakeFlags =
+        map (
+          f:
+            if hasPrefix "-DCMAKE_CUDA_ARCHITECTURES" f
+            then "-DCMAKE_CUDA_ARCHITECTURES:STRING=${cfg.llamaCpp.cudaArchitectures}"
+            else if hasPrefix "-DLLAMA_BUILD_NUMBER" f
+            then "-DLLAMA_BUILD_NUMBER:STRING=${toString cfg.llamaCpp.build}"
+            else if hasPrefix "-DLLAMA_BUILD_COMMIT" f
+            then "-DLLAMA_BUILD_COMMIT:STRING=b${toString cfg.llamaCpp.build}"
+            else f
+        )
+        old.cmakeFlags;
+      # The upstream test suite is CPU-only and adds build time; the server is
+      # exercised for real on first load.
+      doCheck = false;
+    });
+  llamaServer = getExe' llamaCpp "llama-server";
+
+  # --- models -------------------------------------------------------------------
+  enabledModels = filterAttrs (_: m: m.enable) cfg.models;
+
+  # Every file a model needs, as { repo, revision, path, sha256 }.
+  filesOf = m:
+    map (f: {
+      inherit (m) repo revision;
+      inherit (f) path sha256;
+    })
+    (filter (f: f != null) [m.model m.draft m.mmproj]);
+  allFiles = concatLists (mapAttrsToList (_: filesOf) enabledModels);
+
+  localPath = m: f: "${cfg.modelDir}/${m.repo}/${f.path}";
+
+  manifest = pkgs.writeText "llm-models.manifest" (concatMapStrings (f: "${f.repo} ${f.revision} ${f.path} ${f.sha256}\n") allFiles);
+
+  fetchModels = pkgs.writeShellApplication {
+    name = "llm-model-fetch";
+    runtimeInputs = with pkgs; [coreutils curl];
+    text = builtins.readFile ./llm/fetch-models.sh;
+  };
+
+  serverArgs = m:
+    [
+      "--host"
+      "127.0.0.1"
+      "--port"
+      "\${PORT}" # llama-swap macro: the port it assigns this instance
+      "--model"
+      (localPath m m.model)
+      "--ctx-size"
+      (toString m.contextSize)
+      "--parallel"
+      (toString m.parallel)
+      "--n-gpu-layers"
+      "999"
+      "--flash-attn"
+      "on"
+      "--jinja"
+    ]
+    ++ optionals (m.mmproj != null) (["--mmproj" (localPath m m.mmproj)] ++ optional (!m.mmprojOnGpu) "--no-mmproj-offload")
+    ++ optionals (m.draft != null) ["--spec-draft-model" (localPath m m.draft) "--spec-type" m.specType]
+    ++ m.extraArgs;
+
+  fileType = types.submodule {
+    options = {
+      path = mkOption {
+        type = types.strMatching "[^[:space:]]+";
+        description = "File path inside the Hugging Face repo.";
+      };
+      sha256 = mkOption {
+        type = types.strMatching "[0-9a-f]{64}";
+        description = "Hex sha256 of the file (the LFS oid Hugging Face shows for it).";
+      };
+    };
+  };
+
+  modelType = types.submodule {
+    options = {
+      enable = mkOption {
+        type = types.bool;
+        default = true;
+        description = "Serve (and download) this model.";
+      };
+      repo = mkOption {
+        type = types.strMatching "[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+";
+        description = "Hugging Face repo, owner/name.";
+      };
+      revision = mkOption {
+        type = types.strMatching "[0-9a-f]{40}";
+        description = "Pinned repo commit the files are downloaded from.";
+      };
+      model = mkOption {
+        type = fileType;
+        description = "Main GGUF.";
+      };
+      draft = mkOption {
+        type = types.nullOr fileType;
+        default = null;
+        description = "Speculative-decoding sidecar (DFlash drafter, MTP head, ...).";
+      };
+      specType = mkOption {
+        type = types.str;
+        default = "draft-simple";
+        example = "draft-dflash2";
+        description = "llama.cpp --spec-type for the draft sidecar.";
+      };
+      mmproj = mkOption {
+        type = types.nullOr fileType;
+        default = null;
+        description = "Vision projector GGUF (image/video input).";
+      };
+      mmprojOnGpu = mkOption {
+        type = types.bool;
+        default = false;
+        description = "Offload the vision projector to the GPU. Off by default to leave VRAM for weights + KV cache.";
+      };
+      gpus = mkOption {
+        type = types.nonEmptyListOf types.ints.unsigned;
+        example = [3];
+        description = "GPU indices the model may use (CUDA_VISIBLE_DEVICES). Place from the high end.";
+      };
+      contextSize = mkOption {
+        type = types.ints.positive;
+        default = 65536;
+        description = "Total KV-cache context, shared across the parallel slots.";
+      };
+      parallel = mkOption {
+        type = types.ints.positive;
+        default = 2;
+        description = "Concurrent request slots.";
+      };
+      ttl = mkOption {
+        type = types.ints.unsigned;
+        default = cfg.defaultTtl;
+        defaultText = literalExpression "config.krg.llm.defaultTtl";
+        description = "Idle seconds before the model is unloaded and its GPUs released (0 = never).";
+      };
+      aliases = mkOption {
+        type = types.listOf types.str;
+        default = [];
+        description = "Extra model names clients may request.";
+      };
+      extraArgs = mkOption {
+        type = types.listOf types.str;
+        default = [];
+        description = "Extra llama-server arguments (sampling defaults etc.).";
+      };
+    };
+  };
+in {
+  options.krg.llm = {
+    enable = mkEnableOption "the local LLM server (llama-swap + llama.cpp, loopback only)";
+
+    port = mkOption {
+      type = types.port;
+      # 8080 is already taken on waiter's loopback.
+      default = 11080;
+      description = "Loopback port llama-swap listens on.";
+    };
+
+    modelDir = mkOption {
+      type = types.str;
+      default = "/local/llm";
+      description = "Where model files live. Must be durable node-local storage (off the impermanence rollback).";
+    };
+
+    defaultTtl = mkOption {
+      type = types.ints.unsigned;
+      default = 900;
+      description = "Default idle seconds before a model unloads and frees its GPUs.";
+    };
+
+    llamaCpp = {
+      build = mkOption {
+        type = types.ints.positive;
+        default = 13526;
+        description = "llama.cpp build tag (b<N>) to pin.";
+      };
+      hash = mkOption {
+        type = types.str;
+        default = "sha256-zekbQjVK9uAWAMNlfnEW0QouHeKAQPxniXZ2CmmA/og=";
+        description = "Source hash of the pinned tag. Update together with `build`.";
+      };
+      uiHash = mkOption {
+        type = types.str;
+        default = "sha256-ZLC52fav/JBRrVJxS8YVoKpFcjrmVyo3fqbRZsn9HTg=";
+        description = "Hash of upstream's prebuilt chat UI (dist.tar.gz) for the pinned tag. Update together with `build`.";
+      };
+      cudaArchitectures = mkOption {
+        type = types.str;
+        default = "89";
+        description = "CMAKE_CUDA_ARCHITECTURES. 89 = Ada (waiter's RTX 4500 Ada).";
+      };
+    };
+
+    models = mkOption {
+      type = types.attrsOf modelType;
+      default = {};
+      description = "Models llama-swap may load; the attribute name is the model id clients request.";
+    };
+
+    package = mkOption {
+      type = types.package;
+      readOnly = true;
+      default = llamaCpp;
+      defaultText = literalExpression "pinned CUDA llama.cpp";
+      description = "The llama.cpp build in use (for ad-hoc `llama-cli`/`llama-bench` runs).";
+    };
+  };
+
+  config = mkIf cfg.enable {
+    assertions = [
+      {
+        assertion = nvidiaOn;
+        message = "krg.llm needs krg.nvidia.enable (it is a CUDA build).";
+      }
+      {
+        assertion = enabledModels != {};
+        message = "krg.llm.enable is set but no model in krg.llm.models is enabled.";
+      }
+    ];
+
+    users.users.llm = {
+      isSystemUser = true;
+      group = "llm";
+      description = "Local LLM server (llama-swap)";
+    };
+    users.groups.llm = {};
+
+    services.llama-swap = {
+      enable = true;
+      listenAddress = "127.0.0.1";
+      inherit (cfg) port;
+      openFirewall = false;
+      settings = {
+        # A cold load of the largest model streams ~55 GB from disk into VRAM.
+        healthCheckTimeout = 900;
+        # Instance ports, loopback only. Away from llama-swap's default 5800 range,
+        # which ad-hoc user servers on a shared box are more likely to grab.
+        startPort = 11100;
+        models =
+          mapAttrs (_: m: {
+            cmd = concatStringsSep " " ([llamaServer] ++ serverArgs m);
+            # PCI_BUS_ID: number GPUs the way nvidia-smi does. CUDA's default order is
+            # "fastest first", which need not match, so `gpus = [3]` could land elsewhere.
+            env = [
+              "CUDA_DEVICE_ORDER=PCI_BUS_ID"
+              "CUDA_VISIBLE_DEVICES=${concatMapStringsSep "," toString m.gpus}"
+            ];
+            inherit (m) ttl aliases;
+          })
+          enabledModels;
+      };
+    };
+
+    systemd.services.llama-swap = {
+      unitConfig.RequiresMountsFor = [cfg.modelDir];
+      serviceConfig = {
+        # GPU access on this fleet is the `cuda` group (devices root:cuda 0770).
+        # A static user + SupplementaryGroups, NOT a membership in /etc/group: the
+        # cuda group's members are rewritten from AD every 10 min (ad-group-sync).
+        DynamicUser = mkForce false;
+        User = "llm";
+        Group = "llm";
+        SupplementaryGroups = ["cuda"];
+        # PrivateUsers maps every group but the unit's own to nobody, which would hide
+        # `cuda` and with it the GPU. CUDA's driver also maps executable memory.
+        PrivateUsers = mkForce false;
+        MemoryDenyWriteExecute = mkForce false;
+        # Hand back GPUs promptly: llama-swap stops its llama-servers on SIGTERM.
+        TimeoutStopSec = 60;
+        ExecCondition = mkIf nvidiaOn (config.krg.nvidia.driverMatch "llm-driver-match" "Not starting llama-swap until the reboot.");
+      };
+    };
+
+    # Download + verify the pinned model files. Started by its timer, never by a
+    # switch (see DEPLOY SAFETY above). Re-runs daily: a no-op once every file's
+    # verified marker matches, and it resumes partial downloads.
+    systemd.services.llm-model-fetch = {
+      description = "Download and verify pinned LLM model files";
+      wants = ["network-online.target"];
+      after = ["network-online.target"];
+      unitConfig.RequiresMountsFor = [cfg.modelDir];
+      serviceConfig = {
+        Type = "oneshot";
+        User = "llm";
+        Group = "llm";
+        # Create the model dir (as root, "+") — the parent mount is root-owned.
+        ExecStartPre = "+${pkgs.coreutils}/bin/install -d -m 0755 -o llm -g llm ${escapeShellArg cfg.modelDir}";
+        ExecStart = "${getExe fetchModels} ${escapeShellArg cfg.modelDir} ${manifest}";
+        Nice = 10;
+        IOSchedulingClass = "idle";
+        ProtectSystem = "strict";
+        ReadWritePaths = [cfg.modelDir];
+        ProtectHome = true;
+        PrivateTmp = true;
+        NoNewPrivileges = true;
+      };
+    };
+    systemd.timers.llm-model-fetch = {
+      wantedBy = ["timers.target"];
+      timerConfig = {
+        OnActiveSec = "2min";
+        OnUnitInactiveSec = "1d";
+      };
+    };
+
+    environment.systemPackages = [llamaCpp];
+  };
+}

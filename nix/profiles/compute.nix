@@ -11,6 +11,7 @@
     ./docker-host.nix # Docker daemon + compose runner + IPMI exporter
     ../modules/zfs.nix
     ../modules/hardware/nvidia.nix
+    ../modules/services/llm.nix # krg.llm (default off; waiter opts in)
     ../modules/hardware/fpga.nix
     ../modules/hardware/ipmi-lan.nix
     ../modules/desktop/xrdp.nix

@@ -13,6 +13,7 @@
     # Declarative disk layout (disko) + impermanent ZFS root.
     inputs.disko.nixosModules.disko
     ./disko-config.nix
+    ./llm.nix # krg.llm — local LLM server (ships off)
     ../../modules/impermanence.nix
     ../../modules/nfs-home.nix
     ../../modules/scratch.nix
