@@ -100,6 +100,19 @@ in {
       };
     };
 
+    revokedTrustFingerprints = mkOption {
+      type = types.listOf (types.strMatching "[0-9a-f]{64}");
+      default = [];
+      description = ''
+        Full SHA-256 fingerprints (lowercase hex) of Incus trust-store entries to
+        REMOVE from the running daemon. For per-cert `incus config trust add` entries
+        left over from before PKI mode: every one is unrestricted Incus admin, and
+        nothing else in IaC can see or remove them. Idempotent: an absent fingerprint
+        is a no-op. A revoke LIST, not "remove everything not CA-signed", so a
+        deliberate future trust entry is never swept away by accident.
+      '';
+    };
+
     trustedBridges = mkOption {
       type = types.listOf types.str;
       default = ["incusbr0"];
@@ -371,6 +384,39 @@ in {
         set -euo pipefail
         incus config set core.metrics_address=${escapeShellArg ":${toString cfg.metrics.port}"}
         incus config set core.metrics_authentication=false
+      '';
+    };
+
+    # Remove legacy per-cert trust entries (revokedTrustFingerprints) from the RUNNING
+    # daemon, over the local root→admin socket like the oneshots above. Reads the full
+    # fingerprints (the CLI's trust list shows only 12 chars) and removes each listed one
+    # that is still present. Re-runs when the list changes. Use ?recursion=1, as the CLI
+    # does: on Incus 7.7 the plain /1.0/certificates list returns [] over the unix socket
+    # even with entries present (verified on krg-nat 2026-12-19), which would make this
+    # a silent no-op.
+    systemd.services.incus-trust-revoke = mkIf (cfg.revokedTrustFingerprints != []) {
+      description = "Remove revoked client certificates from the Incus trust store";
+      after = ["incus.service"];
+      requires = ["incus.service"];
+      wantedBy = ["multi-user.target"];
+      restartTriggers = cfg.revokedTrustFingerprints;
+      environment.HOME = "/run/incus-trust-revoke";
+      path = [config.virtualisation.incus.package pkgs.coreutils pkgs.gnugrep];
+      serviceConfig = {
+        Type = "oneshot";
+        RemainAfterExit = true;
+        RuntimeDirectory = "incus-trust-revoke";
+      };
+      script = ''
+        set -euo pipefail
+        trusted="$(incus query '/1.0/certificates?recursion=1')"
+        echo "Incus trust store: $(grep -c '"fingerprint":' <<<"$trusted" || true) entries"
+        for fp in ${escapeShellArgs cfg.revokedTrustFingerprints}; do
+          if grep -qF "\"fingerprint\": \"$fp\"" <<<"$trusted"; then
+            incus config trust remove "$fp"
+            echo "revoked Incus trust entry $fp"
+          fi
+        done
       '';
     };
 
