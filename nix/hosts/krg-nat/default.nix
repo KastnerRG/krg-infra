@@ -62,6 +62,17 @@
   # host (monitoringPorts); auth off, firewall is the boundary (node-exporter's model).
   krg.incus.metrics.enable = true;
 
+  # ── Legacy per-cert trust entries (pre-PKI-mode build-out, 2026-07) ──────────────
+  # Both were unrestricted Incus admin, outside IaC. Machine clients now authenticate
+  # with short-lived pki_incus certs (server.ca), humans with Authentik OIDC.
+  krg.incus.revokedTrustFingerprints = [
+    # "incus-ui.crt": browser-generated web-UI cert (O=Incus UI krg-nat.ucsd.edu), 2026-07-01.
+    "bf9fb9ecf87ff2eab82022318a9fecf682c275d4c814576a35a70ec120be3259"
+    # "krg-deploy": self-signed CN=krg-admin@krg-deploy, 2026-07-02. The hand-made
+    # `incus remote` in krg-admin's ~/.config/incus on krg-deploy. No deploy script uses it.
+    "3f51941a3b0afc347b6e4e74a8df9e6200316c1deb7a434fe9b5487d2f602f62"
+  ];
+
   # ── EDGE REACHABILITY — SETTLED (ADR 0017 §5) ────────────────────────────────────
   # Incus SNATs tenant egress out of the managed NAT (incusbr0, RFC1918) — outbound works
   # out of the box. INGRESS (a zone edge dialing an instance to re-encrypt to it) is an
