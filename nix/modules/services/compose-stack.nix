@@ -191,12 +191,23 @@ in {
       (listToAttrs (map (net:
         nameValuePair "docker-network-${net}" {
           description = "Create Docker network ${net}";
+          # wants + partOf, not requires: see the stack unit below. If docker's first
+          # start fails, this retries (Restart) instead of being cancelled for good.
           after = ["docker.service"];
-          requires = ["docker.service"];
+          wants = ["docker.service"];
+          partOf = ["docker.service"];
           wantedBy = ["multi-user.target"];
+          # Idempotent (inspect || create), so a changed unit needs no restart. Don't
+          # restart it on switch: under the OLD unit graph, stacks `Requires=` this unit,
+          # so restarting it would take every stack on the network down with it.
+          restartIfChanged = false;
+          startLimitIntervalSec = 3600;
+          startLimitBurst = 10;
           serviceConfig = {
             Type = "oneshot";
             RemainAfterExit = true;
+            Restart = "on-failure";
+            RestartSec = "10s";
             ExecStart = pkgs.writeShellScript "create-network-${net}" ''
               ${pkgs.docker}/bin/docker network inspect ${net} >/dev/null 2>&1 \
                 || ${pkgs.docker}/bin/docker network create ${net}
@@ -226,16 +237,30 @@ in {
           # pulls that target into the boot transaction. Without the wants, systemd
           # warns ("ordered after network-online.target but doesn't depend on it")
           # and the ordering is a no-op — the target may never activate.
-          wants = ["network-online.target"] ++ stack.failClosedOn;
+          #
+          # docker + its networks are `wants` + `partOf`, NOT `requires`. A required unit
+          # whose start FAILS cancels this unit's start job ("Dependency failed"), and
+          # systemd never retries that: the stack is left `inactive`, not `failed`, so
+          # nothing surfaces it. On 2026-12-19 a rebooted Incus slot's dockerd timed out
+          # starting containerd on its first try (three VMs booting at once), restarted
+          # fine 3 s later, and the fishsense stack stayed down with no containers until
+          # it was started by hand. With `wants`, the start job survives a failed docker
+          # start: `compose up` fails, and Restart=on-failure (30 s, bounded below)
+          # retries once docker is back. `partOf` keeps what `requires` also gave us:
+          # stopping/restarting docker stops/restarts the stack.
+          wants =
+            ["network-online.target" "docker.service"]
+            ++ map (n: "docker-network-${n}.service") stack.networks
+            ++ stack.failClosedOn;
+          partOf =
+            ["docker.service"]
+            ++ map (n: "docker-network-${n}.service") stack.networks;
           after =
             ["docker.service" "network-online.target"]
             ++ map (n: "docker-network-${n}.service") stack.networks
             ++ stack.after
             ++ stack.failClosedOn;
-          requires =
-            ["docker.service"]
-            ++ map (n: "docker-network-${n}.service") stack.networks
-            ++ stack.requires;
+          inherit (stack) requires;
           wantedBy = ["multi-user.target"];
           # reloadOnChange: a changed unit is RELOADED on switch (compose-reload), not
           # restarted (compose down + up). See the option.
