@@ -61,29 +61,38 @@ Glimmer's reasoning effort is set per request:
 You can also pass it in `chat_template_kwargs`. The levels are `low`, `medium`,
 `high` and `xhigh`; `xhigh` is the default.
 
-## Turning it on
+## Running it
 
-The module ships with `enable = false` in `nix/hosts/waiter/llm.nix`. Turning it on
-changes waiter, so do it in its own PR, after an on-box trial.
+It is on (`krg.llm.enable = true` in `nix/hosts/waiter/llm.nix`). To take it down,
+set `enable = false`.
 
-1. **Trial on waiter.** From a branch with `enable = true`, run
-   `nixos-rebuild test --flake ./nix#waiter --target-host krg-admin@137.110.161.67 --sudo`.
-   This doesn't survive a reboot.
-2. **Wait for the download.** `llm-model-fetch` starts about 2 minutes after
-   activation and downloads about 82 GB (Glimmer ~23 GB, Nano ~59 GB) into `/local/llm`, checking each file's
-   sha256. Follow it with `journalctl -fu llm-model-fetch`.
-3. **Send a request through the tunnel.** Watch `journalctl -fu llama-swap` and
-   `nvidia-smi`: the model should load on GPU 3, and unload after 15 idle minutes.
-4. **Merge the PR that flips `enable`.**
+### What a deploy does
 
-### What turning it on does to a deploy
-
-- The CUDA llama.cpp is built on waiter during the deploy, for Ada GPUs only.
-- The model download is started by a timer, never by the switch itself. A slow or
-  failed download therefore can't fail the switch, and with it the fleet deploy.
+- **Builds the CUDA llama.cpp on waiter**, for Ada GPUs only. CI's "Build waiter"
+  job compiles it too, which is slow on GitHub's runners. That happens again after
+  any nixpkgs update that changes the compiler or CUDA.
+- **Starts `llama-swap`.** It's only a loopback proxy: no model loads until a
+  request asks for one, so a CUDA or VRAM problem shows up as a failed request, never
+  as a failed deploy.
+- **Starts the model download from a timer, never from the switch itself.**
+  `llm-model-fetch` runs about 2 minutes after activation and downloads about 82 GB
+  (Glimmer ~23 GB, Nano ~59 GB) into `/local/llm`, checking each file's sha256. A
+  slow or failed download can't fail the switch, and with it the fleet deploy. It
+  re-runs daily: a no-op once everything is verified, and it resumes partial
+  downloads. To start it now: `sudo systemctl start --no-block llm-model-fetch`.
+  To follow it: `journalctl -fu llm-model-fetch`.
 - **After an NVIDIA driver bump, until waiter reboots:** host CUDA can't work in this
   window. `llama-swap` is *skipped* rather than failed, using the same guard as the
   CDI generator.
+
+### First-time checks after it deploys
+
+1. Wait for `llm-model-fetch` to report `verified` for all six files.
+2. Through the tunnel, request `glimmer` and watch `nvidia-smi` and
+   `journalctl -fu llama-swap` on waiter. It should use about 21 GB on GPU 3 only.
+3. Request `nano`. Glimmer unloads, and Nano spreads across all four GPUs (about
+   57 GB). Note its tokens/s: waiter's GPUs have no native MXFP4 support.
+4. `curl localhost:11080/unload`: every GPU should drop back to about 0 MiB.
 
 ## Changing things
 

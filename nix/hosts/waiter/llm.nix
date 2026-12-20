@@ -4,13 +4,14 @@
 # GPUs: 4× RTX 4500 Ada, 24 GB each, PCIe only (no NVLink; GPU0+1 share a host
 # bridge). Researchers default to cuda:0, so the LLM is placed from GPU 3 down.
 #
-# SHIPS OFF. Turning it on builds a CUDA llama.cpp on waiter and starts a ~82 GB
-# model download, and the server's first real load has not been tried on this box —
-# so enable it in its own PR after an on-box `nixos-rebuild test` with it on.
-# Opt-in: set `enable = true` below.
+# ON. What a deploy does with this: builds the CUDA llama.cpp on waiter and starts
+# llama-swap (a loopback proxy; no model is loaded until a request asks for one),
+# then a timer starts the ~82 GB model download into /local/llm. Neither the
+# download nor a model load is part of the switch, so neither can fail a deploy.
+# To take it down: `enable = false`.
 _: {
   krg.llm = {
-    enable = false;
+    enable = true;
 
     models = {
       # Default. Muse Glimmer 1.5 (Meta, Apache-2.0, Dec 2026): ~30B dense, vision,
