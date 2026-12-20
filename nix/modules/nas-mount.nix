@@ -221,6 +221,26 @@ with lib; let
   # wedged cifs session (see the module-header comment on negatively-cached kernel
   # keys after a dropped SMB connection) and self-heals by calling back into the
   # wrapper via the user's own NOPASSWD sudo grant — no new privilege needed.
+  # krg-krenew's entry point. `krenew -K` EXITS at once when the user has no ticket
+  # cache, and most sessions never have one: an SSH-key login gets no TGT (pam_sss only
+  # gets one from a password), and nothing kinit's until the user first runs the mount
+  # wrapper. Started bare, krenew failed every RestartSec for every session, forever
+  # (~290 failures/day per user manager on waiter + kastner-ml, 2026-12). This waits,
+  # silently, until the user holds a VALID ticket (`klist -s`), then hands over to
+  # `krenew -K 60`. If krenew later exits (renew_lifetime exhausted, kdestroy), the unit
+  # restarts and waits again. krb5.conf pins the ccache per uid, so klist and krenew
+  # find the same cache the wrapper's kinit wrote without $KRB5CCNAME.
+  krenewTool = pkgs.writeShellApplication {
+    name = "krg-krenew";
+    runtimeInputs = [pkgs.coreutils];
+    text = ''
+      until ${getExe' pkgs.krb5 "klist"} -s; do
+        sleep 60
+      done
+      exec ${getExe' pkgs.kstart "krenew"} -K 60
+    '';
+  };
+
   healthCheckTool = pkgs.writeShellApplication {
     name = "e4e-nas-mount-healthcheck";
     runtimeInputs = [pkgs.util-linux pkgs.coreutils];
@@ -344,10 +364,10 @@ in {
       wantedBy = ["default.target"];
       serviceConfig = {
         Type = "simple";
-        # -K 60: wake every 60s, renew when the ticket is within 60 min of expiry.
-        # Exits non-zero when no ticket exists yet (before the first kinit) or once the
-        # renewable lifetime is exhausted; Restart then re-latches when a ticket appears.
-        ExecStart = "${pkgs.kstart}/bin/krenew -K 60";
+        # Waits for a valid ticket, then `krenew -K 60` (wake every 60s, renew before
+        # expiry); see krenewTool. krenew exits once the renewable lifetime is exhausted
+        # or the cache is destroyed; Restart then waits for the next kinit.
+        ExecStart = getExe krenewTool;
         Restart = "always";
         RestartSec = 300;
       };
