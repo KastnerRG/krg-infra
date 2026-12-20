@@ -20,6 +20,10 @@ X11Forwarding no
 # ed25519-only. WARNING: can break PVE cluster inter-node SSH if those keys are RSA.
 PubkeyAcceptedAlgorithms {{ ssh_pubkey_algorithms }}
 {% endif %}
+{% if (ssh_pq_kex_only | default(false) | bool) and (ssh_kex_algorithms | default([]) | length > 0) %}
+# Post-quantum hybrid KEX only (ADR 0025; list from nix/crypto/policy.json).
+KexAlgorithms {{ ssh_kex_algorithms | join(',') }}
+{% endif %}
 {% if ssh_root_allowed_sources | length > 0 %}
 
 # Re-permit key-only root from the control node + admin remotes (see above). Keep

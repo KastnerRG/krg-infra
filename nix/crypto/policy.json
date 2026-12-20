@@ -1,0 +1,11 @@
+{
+  "_comment": "Fleet crypto policy — SINGLE source of truth for which algorithms we negotiate (ADR 0025, post-quantum migration). Consumers: nix/profiles/base.nix (NixOS sshd, every host), ansible group_vars/all.yml → roles/ssh_hardening (Debian/PVE sshd, gated by ssh_pq_kex_only). Edit here, not in the consumers — that is what makes the next algorithm change a one-line diff. Lives under nix/ because the flake can only read its own subtree. RULE: post-quantum or PQ-hybrid only; a classical algorithm appears here ONLY as a recorded exception (see `exceptions`) with an owner and an expiry date.",
+  "ssh": {
+    "_kex_comment": "Hybrid PQ key exchange only. mlkem768x25519-sha256 = OpenSSH >=9.9 (default from 10.0). sntrup761x25519-sha512@openssh.com = OpenSSH >=8.5 — keep the @openssh.com spelling: the bare alias only exists from 9.9, and 8.5–9.8 clients (Ubuntu 22.04, macOS 13/14) offer only the @openssh.com name. Dropped vs the NixOS default: curve25519-sha256(@libssh.org) and diffie-hellman-group-exchange-sha256 (classical — harvest-now-decrypt-later). A client with neither fails with 'no matching key exchange method found'; the fix is a newer client (docs: Windows → Git for Windows ssh.exe).",
+    "kexAlgorithms": [
+      "mlkem768x25519-sha256",
+      "sntrup761x25519-sha512@openssh.com"
+    ]
+  },
+  "exceptions": []
+}
