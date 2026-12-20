@@ -37,7 +37,10 @@ _: {
           sha256 = "c4710bf65bd1434e801932207a8912944b0b00153c748949fd76b266f7e5eb48";
         };
         gpus = [3];
-        contextSize = 131072; # 2 slots × 64K
+        # Shared by both slots. Measured 2026-12-20 on GPU 3 (24.5 GB): 23.0 GB
+        # loaded, 23.1 GB peak on a 95k-token prompt. 1.5 GB headroom, so do not
+        # raise this without re-measuring. Trained context is 1M.
+        contextSize = 262144;
         aliases = ["default"];
         # Meta's recommended sampling (model card "Best Practices").
         extraArgs = ["--temp" "1.0" "--top-p" "0.95" "--top-k" "64"];
@@ -77,7 +80,11 @@ _: {
           sha256 = "8684b6ce25ab0206fb4fdcf61d491ad9ae9d685c5f0282b580aee67778061345";
         };
         gpus = [0 1 2 3];
-        contextSize = 131072;
+        # Shared by both slots. Measured 2026-12-20: 22.6 GB loaded, 22.7 GB peak
+        # on a 95k-token prompt, on GPU 3 (the fullest of the four). The full 1M
+        # trained context does not fit: the MTP draft context fails to allocate,
+        # even with an 8-bit KV cache.
+        contextSize = 786432;
       };
     };
   };

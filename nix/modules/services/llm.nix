@@ -131,6 +131,12 @@ with lib; let
       (toString m.contextSize)
       "--parallel"
       (toString m.parallel)
+      # One KV pool for all slots: a lone request can use the whole contextSize,
+      # and concurrent ones share it (when it fills, llama-server pauses the
+      # newest request and resumes it later: --kv-unified-preempt, on by default).
+      # Without this, an explicit --parallel N splits contextSize into N fixed
+      # slots of contextSize/N each.
+      "--kv-unified"
       "--n-gpu-layers"
       "999"
       "--flash-attn"
@@ -202,7 +208,7 @@ with lib; let
       contextSize = mkOption {
         type = types.ints.positive;
         default = 65536;
-        description = "Total KV-cache context, shared across the parallel slots.";
+        description = "Total KV-cache context (tokens), one pool shared by all the parallel slots: a single request may use all of it. Each model was trained on its own maximum context, which caps how far this is useful. The practical limit is GPU memory: check it on the target before raising this, because a model that does not fit fails to load.";
       };
       parallel = mkOption {
         type = types.ints.positive;
