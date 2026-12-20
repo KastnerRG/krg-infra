@@ -39,6 +39,8 @@ umask 077
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 TF_DIR="${REPO_ROOT}/terraform"
+# shellcheck source-path=SCRIPTDIR source=tofu-retry.sh
+source "${REPO_ROOT}/deploy/tofu-retry.sh"   # tofu_retrying: retry transient API errors only
 STATE_ROOT="${TOFU_STATE_ROOT:-/var/lib/krg-admin/tofu-state}"
 
 # OpenBao AppRole identity — same files the Ansible leg reads (the ONE on-disk
@@ -350,7 +352,7 @@ for t in "${TARGETS[@]}"; do
     # state and reports "create everything", which is meaningless (and dangerous to
     # apply). Always go through this so the real -state + TF_ENCRYPTION are wired.
     if [[ -n "${TOFU_PLAN_ONLY:-}" ]]; then
-      tofu -chdir="$dir" plan -input=false \
+      tofu_retrying -chdir="$dir" plan -input=false \
            -state="${state_dir}/terraform.tfstate"
     else
       # ── Generate-once secret guard (secrets target only) ───────────────────────────
@@ -410,8 +412,16 @@ for t in "${TARGETS[@]}"; do
       if [[ -n "${TOFU_REPLACE:-}" ]]; then
         for addr in $TOFU_REPLACE; do replace_args+=("-replace=${addr}"); done
       fi
-      tofu -chdir="$dir" apply -auto-approve -input=false \
-           -state="${state_dir}/terraform.tfstate" "${replace_args[@]}" || exit $?
+      # No transient retry with TOFU_REPLACE: if the first attempt already replaced
+      # (rotated) a resource and then hit a 503, a retry would rotate it a SECOND time.
+      # A deliberate rotation is run by an operator anyway; they can re-run it.
+      if [[ ${#replace_args[@]} -gt 0 ]]; then
+        TOFU_TRANSIENT_RETRIES=0 tofu_retrying -chdir="$dir" apply -auto-approve -input=false \
+             -state="${state_dir}/terraform.tfstate" "${replace_args[@]}" || exit $?
+      else
+        tofu_retrying -chdir="$dir" apply -auto-approve -input=false \
+             -state="${state_dir}/terraform.tfstate" || exit $?
+      fi
       if [[ "$t" == "secrets" ]]; then
         bash "${REPO_ROOT}/deploy/ensure-roster-invitation-secret.sh" || exit $?
       fi
