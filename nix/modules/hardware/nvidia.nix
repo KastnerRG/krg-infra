@@ -39,6 +39,17 @@ in {
       default = true;
     };
 
+    # The driverMatch helper above, exported so other modules' GPU units (e.g.
+    # krg.llm's llama-swap) can take the same "skip, don't fail, while a driver
+    # reboot is pending" ExecCondition. Call as `driverMatch "<script-name>" "<why>"`.
+    driverMatch = mkOption {
+      type = types.functionTo (types.functionTo types.str);
+      default = driverMatch;
+      readOnly = true;
+      internal = true;
+      description = "ExecCondition script builder: exits 0 iff the loaded NVIDIA module matches the configured driver.";
+    };
+
     # DCGM GPU-metrics exporter, coupled to the driver: no reason to run GPUs without
     # GPU monitoring, so it's on whenever the driver is. Vendor container needing the
     # nvidia runtime → runs as a Docker compose stack (repo rule: native systemd for

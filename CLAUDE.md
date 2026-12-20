@@ -193,6 +193,7 @@ krg-infra/
       ad-group-sync.nix            # generic AD-group → local-group bridge (krg.adGroupSync) — re-derives a fixed-GID local group's members from one+ AD groups via a oneshot+10-min timer. Consumed by nvidia.nix (cudaAccessGroups → GPU device group) and docker.nix (accessGroups → docker daemon group)
       security/{firewall,crowdsec,crowdsec-bouncer,oec-qualys-trellix}.nix   # firewall is the single switch; crowdsec is the ban layer
       services/{compose-stack,node-exporter,ipmi-exporter}.nix
+      services/llm.nix             # krg.llm — llama-swap + pinned CUDA llama.cpp, loopback-only OpenAI API; sha256-pinned HF model fetch; waiter models in hosts/waiter/llm.nix (ships OFF). Runbook: docs/llm-server.md
       edge.nix                     # krg.edge — per-DNS-zone public edge for Incus tenants (ADR 0017 §5): LE-terminate → re-encrypt to krg-nat:<edge_port>, verifying <tenant>.vm by chain. e4e-prod runs it as a native Traefik (*.e4e); krg-prod sets provider = "file" so its existing compose Traefik loads the routes (*.krg)
       tenant.nix                   # nixosModules.tenant — the NixOS half of the tenant contract (lib.mkTenant, ADR 0020): baseline + compose interior + vault-agent <tenant>.vm cert + repo-scoped runner
       hardware/{nvidia,fpga}.nix   desktop/xrdp.nix
