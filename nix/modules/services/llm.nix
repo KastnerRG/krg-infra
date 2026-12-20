@@ -356,17 +356,34 @@ in {
     # Download + verify the pinned model files. Started by its timer, never by a
     # switch (see DEPLOY SAFETY above). Re-runs daily: a no-op once every file's
     # verified marker matches, and it resumes partial downloads.
+    #
+    # The model dir is created by its own unsandboxed root unit below (re-run before
+    # every fetch, so it self-heals), NOT by
+    # an ExecStartPre here: systemd builds this unit's mount namespace (incl.
+    # ReadWritePaths) before running ANY of its commands, "+"-prefixed ones too, so a
+    # missing modelDir fails the whole unit with status 226/NAMESPACE before anything
+    # could create it (seen on waiter's first deploy, 2026-12-20). Nor a tmpfiles rule:
+    # /local is a `nofail` mount, which systemd does not order before tmpfiles-setup,
+    # so at boot the dir could land on the root disk underneath the mount.
+    systemd.services.llm-model-dir = {
+      description = "Create the LLM model directory";
+      unitConfig.RequiresMountsFor = [cfg.modelDir];
+      serviceConfig = {
+        Type = "oneshot";
+        ExecStart = "${pkgs.coreutils}/bin/install -d -m 0755 -o llm -g llm ${escapeShellArg cfg.modelDir}";
+      };
+    };
+
     systemd.services.llm-model-fetch = {
       description = "Download and verify pinned LLM model files";
       wants = ["network-online.target"];
-      after = ["network-online.target"];
+      requires = ["llm-model-dir.service"];
+      after = ["network-online.target" "llm-model-dir.service"];
       unitConfig.RequiresMountsFor = [cfg.modelDir];
       serviceConfig = {
         Type = "oneshot";
         User = "llm";
         Group = "llm";
-        # Create the model dir (as root, "+") — the parent mount is root-owned.
-        ExecStartPre = "+${pkgs.coreutils}/bin/install -d -m 0755 -o llm -g llm ${escapeShellArg cfg.modelDir}";
         ExecStart = "${getExe fetchModels} ${escapeShellArg cfg.modelDir} ${manifest}";
         Nice = 10;
         IOSchedulingClass = "idle";
