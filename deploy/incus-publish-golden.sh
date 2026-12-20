@@ -5,7 +5,8 @@
 #
 # WHAT IT DOES
 #   1. `nix build` the image artifacts from nixosConfigurations.krg-golden:
-#        .config.system.build.qemuImage  — the qcow2-compressed VM disk
+#        .config.system.build.repartImage — the qcow2 VM disk (systemd-repart; nixos-26.11
+#                                           made qemuImage a null placeholder)
 #        .config.system.build.metadata   — the Incus image-metadata tarball
 #      (both from nix/golden/default.nix's incus-virtual-machine.nix import). On the
 #      krg-deploy self-hosted runner the store is warm, so an unchanged image is a
@@ -62,7 +63,7 @@ incus() { "$INCUS_BIN" "$@"; }
 echo "==> building the golden-template image (nixosConfigurations.krg-golden)"
 read -r qcow_out meta_out < <(
   nix build --no-link --print-out-paths \
-    "${FLAKE}#nixosConfigurations.krg-golden.config.system.build.qemuImage" \
+    "${FLAKE}#nixosConfigurations.krg-golden.config.system.build.repartImage" \
     "${FLAKE}#nixosConfigurations.krg-golden.config.system.build.metadata" \
     | paste -sd' ' -
 )
