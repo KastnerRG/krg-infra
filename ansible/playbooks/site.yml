@@ -25,6 +25,15 @@
   roles:
     - proxmox_firewall      # cluster.fw + per-guest <vmid>.fw
 
+# Guest start-at-boot + boot order (proxmox_guest_boot in host_vars), so a hypervisor
+# reboot brings every VM back, in dependency order. Only writes on drift; never starts,
+# stops or restarts a guest.
+- name: Proxmox guest boot order
+  hosts: proxmox
+  become: true
+  roles:
+    - proxmox_guest_boot
+
 # Hypervisor-side per-VM metrics (prometheus-pve-exporter → pve_* via the PVE API).
 # The complement of the in-guest node_exporter: Proxmox's accounting of each guest
 # (alloc vs used, balloon, per-VMID disk/net I/O). The scrape port (9221) is opened

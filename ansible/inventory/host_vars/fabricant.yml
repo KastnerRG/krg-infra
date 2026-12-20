@@ -6,6 +6,7 @@
 #   - proxmox_firewall    per-node host.fw (opens NFS tcp/2049 + ACME :80)
 #   - proxmox_acme        Let's Encrypt cert for the pveproxy web UI
 #   - ipmi_lan            enforce the BMC's static LAN IP in-band (ipmitool)
+#   - proxmox_guest_boot  every guest starts at host boot, in dependency order
 
 # ── BMC LAN (IPMI) ───────────────────────────────────────────────────────────
 # fabricant's BMC static IP on the management VLAN, enforced in-band by the
@@ -131,3 +132,17 @@ nfs_exports:
       "com.sun:auto-snapshot:hourly": "false"
     clients:
       - { host: "137.110.161.67", options: "rw,sync,no_subtree_check,no_root_squash" }   # waiter (scratch cold tier)
+
+# ── Guest boot (proxmox_guest_boot) ──────────────────────────────────────────
+# Every guest starts with the host, in dependency order (shutdown runs in reverse):
+# the DC first (DNS/Kerberos/NTP for everyone), then OpenBao (it comes back SEALED:
+# vault-agent consumers fail closed until a human unseals), then the control node,
+# then the service hosts, then the Incus platform (its tenants auto-restart inside).
+# `up` = seconds to wait before starting the next guest.
+proxmox_guest_boot:
+  - { vmid: 100, name: krg-ldap, onboot: true, order: 1, up: 30 }
+  - { vmid: 101, name: krg-vault, onboot: true, order: 2, up: 30 }
+  - { vmid: 102, name: krg-deploy, onboot: true, order: 3 }
+  - { vmid: 103, name: krg-prod, onboot: true, order: 4, up: 60 }
+  - { vmid: 104, name: e4e-prod, onboot: true, order: 5 }
+  - { vmid: 105, name: krg-nat, onboot: true, order: 6 }

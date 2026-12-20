@@ -1,0 +1,73 @@
+# Patch the Proxmox hosts: apt dist-upgrade INCLUDING the Proxmox repository (ADR 0024
+# P5). unattended-upgrades only takes Debian-Security, and Proxmox advises against it
+# for its own packages, so kernel / QEMU / pve-manager / ceph only move through here.
+#
+# OPERATOR-RUN, not part of site.yml or CD. From a main checkout on krg-deploy:
+#   cd ansible
+#   ansible-playbook playbooks/patch-proxmox.yml --check   # list what would change
+#   ansible-playbook playbooks/patch-proxmox.yml
+#
+# SAFE WHILE GUESTS RUN: running VMs keep their old QEMU binary until restarted.
+# It does NOT reboot. It reports whether a reboot is required; reboot the host
+# separately, staffed: krg-vault comes back SEALED and needs a human unseal.
+#
+# GUARD: refuses to proceed if the upgrade would REMOVE any package. That is the
+# classic broken-repo failure (e.g. a missing PVE repo resolving proxmox-ve away),
+# and on a hypervisor it is never something to accept unattended. A removal that is a
+# legitimate library transition (a soname bump: the old lib goes, its replacement and
+# every dependant come in the same run) is accepted ONLY when named for that run:
+#   ansible-playbook playbooks/patch-proxmox.yml -e '{"proxmox_patch_allow_remove": ["libzfs6linux"]}'
+# Check the simulation first (--check prints it) and confirm the replacement is installed.
+# Precedent (2026-12-19): ZFS 2.3 -> 2.4 replaces libzfs6linux with libzfs7linux; only
+# zfsutils-linux and zfs-zed depended on it, and both upgrade in the same run.
+- name: Patch Proxmox hosts (dist-upgrade)
+  hosts: proxmox
+  become: true
+  serial: 1
+  tasks:
+    - name: Refresh the package index
+      ansible.builtin.apt:
+        update_cache: true
+      check_mode: false # index refresh only; needed for an accurate simulation
+
+    - name: Simulate the dist-upgrade
+      # noqa: command-instead-of-module -- the apt module cannot list planned removals
+      ansible.builtin.command: apt-get -s -o Debug::NoLocking=1 dist-upgrade
+      register: sim
+      changed_when: false
+      check_mode: false
+
+    - name: Refuse if any package would be removed (unless named for this run)
+      ansible.builtin.assert:
+        that: blocked | length == 0
+        fail_msg: >-
+          dist-upgrade would REMOVE {{ blocked | length }} package(s):
+          {{ blocked | join(', ') }}. Check the APT sources (Proxmox repo) before patching.
+          If it's a library transition, re-run naming it in proxmox_patch_allow_remove.
+        success_msg: >-
+          {{ upgrades | length }} package(s) to install/upgrade; removing
+          {{ (removals | join(', ')) if removals else 'nothing' }}
+      vars:
+        removals: "{{ sim.stdout_lines | select('match', '^Remv ') | map('split', ' ') | map(attribute=1) | list }}"
+        blocked: "{{ removals | difference(proxmox_patch_allow_remove | default([])) }}"
+        upgrades: "{{ sim.stdout_lines | select('match', '^Inst ') | list }}"
+
+    - name: Dist-upgrade (keep local config files)
+      ansible.builtin.apt:
+        upgrade: dist
+        dpkg_options: force-confdef,force-confold
+      environment:
+        DEBIAN_FRONTEND: noninteractive
+      register: upgrade
+
+    - name: Check whether a reboot is required
+      ansible.builtin.stat:
+        path: /var/run/reboot-required
+      register: reboot_required
+
+    - name: Report
+      ansible.builtin.debug:
+        msg: >-
+          {{ inventory_hostname }}: {{ 'upgraded' if upgrade.changed else 'already up to date' }};
+          reboot {{ 'REQUIRED' if reboot_required.stat.exists else 'not required' }}
+          (running kernel {{ ansible_facts.kernel | default('?') }}).
