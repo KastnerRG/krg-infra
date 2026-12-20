@@ -61,6 +61,27 @@ Glimmer's reasoning effort is set per request:
 You can also pass it in `chat_template_kwargs`. The levels are `low`, `medium`,
 `high` and `xhigh`; `xhigh` is the default.
 
+### Context and output length
+
+Each model has two request slots, so two requests can run at once. The slots share
+one pool of context, so a single request can use all of it:
+
+| Model | Context pool | Trained on | Speed (measured 2026-12-20) |
+|---|---|---|---|
+| `glimmer` | 262,144 tokens | 1,048,576 | 52 tokens/s out, ~1,200 tokens/s in |
+| `nano` | 786,432 tokens | 1,048,576 | 82 tokens/s out, ~1,400 tokens/s in |
+
+The pool sizes are set by GPU memory, not by the models: Glimmer has to fit on one
+24 GB GPU, and Nano's full 1M doesn't fit on four. If two requests together fill
+the pool, the newer one is paused and resumed when space frees up.
+
+**Leave room in `max_tokens`.** Both models think before they answer, and the
+thinking counts against `max_tokens`. With a small limit (Nano at 1,500, for
+example) a model can spend it all thinking and return an empty answer with
+`finish_reason: "length"`. Leave `max_tokens` unset, or set it to several
+thousand, and use a lower `reasoning_effort` when you want shorter replies. Watch
+for clients that set a small default on their own.
+
 ## Running it
 
 It is on (`krg.llm.enable = true` in `nix/hosts/waiter/llm.nix`). To take it down,
@@ -89,9 +110,10 @@ set `enable = false`.
 
 1. Wait for `llm-model-fetch` to report `verified` for all six files.
 2. Through the tunnel, request `glimmer` and watch `nvidia-smi` and
-   `journalctl -fu llama-swap` on waiter. It should use about 21 GB on GPU 3 only.
+   `journalctl -fu llama-swap` on waiter. It should use about 23 GB on GPU 3 only.
 3. Request `nano`. Glimmer unloads, and Nano spreads across all four GPUs (about
-   57 GB). Note its tokens/s: waiter's GPUs have no native MXFP4 support.
+   85 GB, 19–23 GB each). On 2026-12-20 it ran at 82 tokens/s, even though
+   waiter's GPUs have no native MXFP4 support.
 4. `curl localhost:11080/unload`: every GPU should drop back to about 0 MiB.
 
 ## Changing things
