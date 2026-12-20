@@ -8,7 +8,9 @@
 #     (privileged, manual apply — CD never applies openbao).
 # Lives under the already-applied krg-prod/authentik-managed glob, so writing it needs
 # no openbao policy change. Rotating it = taint the random_password, then apply
-# secrets → authentik (CD) → openbao (manual) so the two ends agree again.
+# secrets → authentik (CD) → openbao (manual, after bumping openbao_oidc_secret_version
+# in terraform/openbao/oidc.tf: it reads the secret write-only, so the plan can't see
+# a new value) so the two ends agree again.
 
 resource "random_password" "openbao_oidc_client_secret" {
   length  = 64
