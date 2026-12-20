@@ -65,7 +65,7 @@ exit "$code"
             check=True,
         )
         calls = (self.path / "calls").read_text().splitlines()
-        rc = int(result.stdout.strip().splitlines()[-1].removeprefix("RC="))
+        rc = int(result.stdout.strip().splitlines()[-1].split("=", 1)[1])
         return rc, calls, result.stdout
 
     def test_success_runs_once(self):
