@@ -352,3 +352,78 @@ def test_password_policy_noop_when_converged(monkeypatch, tmp_path, capsys):
         apply_ad.main(["password-policy", "--plan", _plan_file(tmp_path, plan)])
     assert not any(c[:3] == ("domain", "passwordsettings", "set") for c in fake.calls)
     assert "converged" in capsys.readouterr().out
+
+
+def test_retired_service_account_disabled(monkeypatch, tmp_path, capsys):
+    fake = FakeSamba(
+        {
+            ("user", "list"): (0, "svc-openbao\n", ""),
+            ("user", "show", "svc-openbao", "--attributes=userAccountControl"): (
+                0,
+                "dn: CN=svc-openbao,CN=Users,DC=krg,DC=local\nuserAccountControl: 66048\n",
+                "",
+            ),
+            ("user", "disable", "svc-openbao"): (0, "Disabled user svc-openbao\n", ""),
+        }
+    )
+    monkeypatch.setattr(apply_ad, "run", fake)
+    plan = {
+        "accounts": [{"name": "svc-openbao", "enabled": False, "member_of": ["Account Operators"]}]
+    }
+    with pytest.raises(SystemExit) as e:
+        apply_ad.main(["service-accounts", "--plan", _plan_file(tmp_path, plan)])
+    assert e.value.code == 0
+    assert ("user", "disable", "svc-openbao") in fake.calls
+    # a retired account is never added to groups
+    assert not any(c[:2] == ("group", "addmembers") for c in fake.calls)
+    assert "CHANGED disabled retired service account 'svc-openbao'" in capsys.readouterr().out
+
+
+def test_retired_service_account_already_disabled_noop(monkeypatch, tmp_path, capsys):
+    fake = FakeSamba(
+        {
+            ("user", "list"): (0, "svc-openbao\n", ""),
+            ("user", "show", "svc-openbao", "--attributes=userAccountControl"): (
+                0,
+                "dn: CN=svc-openbao,CN=Users,DC=krg,DC=local\nuserAccountControl: 66050\n",
+                "",
+            ),
+        }
+    )
+    monkeypatch.setattr(apply_ad, "run", fake)
+    plan = {"accounts": [{"name": "svc-openbao", "enabled": False, "member_of": []}]}
+    with pytest.raises(SystemExit) as e:
+        apply_ad.main(["service-accounts", "--plan", _plan_file(tmp_path, plan)])
+    assert e.value.code == 0
+    assert not any(c[:2] == ("user", "disable") for c in fake.calls)
+    assert "OK no-change" in capsys.readouterr().out
+
+
+def test_retired_service_account_check_mode(monkeypatch, tmp_path, capsys):
+    fake = FakeSamba(
+        {
+            ("user", "list"): (0, "svc-openbao\n", ""),
+            ("user", "show", "svc-openbao", "--attributes=userAccountControl"): (
+                0,
+                "userAccountControl: 512\n",
+                "",
+            ),
+        }
+    )
+    monkeypatch.setattr(apply_ad, "run", fake)
+    plan = {"accounts": [{"name": "svc-openbao", "enabled": False, "member_of": []}]}
+    with pytest.raises(SystemExit) as e:
+        apply_ad.main(["service-accounts", "--plan", _plan_file(tmp_path, plan), "--check"])
+    assert e.value.code == 0
+    assert not any(c[:2] == ("user", "disable") for c in fake.calls)
+    assert "WOULD-CHANGE disable retired service account 'svc-openbao'" in capsys.readouterr().out
+
+
+def test_retired_service_account_absent_is_ok(monkeypatch, tmp_path, capsys):
+    fake = FakeSamba({("user", "list"): (0, "svc_roster\n", "")})
+    monkeypatch.setattr(apply_ad, "run", fake)
+    plan = {"accounts": [{"name": "svc-openbao", "enabled": False, "member_of": []}]}
+    with pytest.raises(SystemExit) as e:
+        apply_ad.main(["service-accounts", "--plan", _plan_file(tmp_path, plan)])
+    assert e.value.code == 0
+    assert "ABSENT" not in capsys.readouterr().out
