@@ -7,7 +7,8 @@ file, so this script needs no PyYAML on the target (just samba-tool + python3).
 
 Subcommands (one per spec concern):
   groups            create missing groups + their nested `members:` (never deletes)
-  service-accounts  ensure service accounts + their group membership (never removes)
+  service-accounts  ensure service accounts + their group membership (never removes);
+                    disable `enabled: false` (retired) accounts (never re-enables)
   acls              ensure delegated ACE grants from acls.yml      (never removes)
   password-policy   converge domain password settings             (drift-only set)
 
@@ -278,6 +279,46 @@ def _is_builtin(name):
     return name in _BUILTIN
 
 
+UF_ACCOUNTDISABLE = 0x2
+
+
+def parse_uac(text):
+    """Parse `userAccountControl: <int>` from `samba-tool user show` output."""
+    for line in text.splitlines():
+        key, _, val = line.partition(":")
+        if key.strip().lower() == "useraccountcontrol":
+            return int(val.strip())
+    return None
+
+
+def _ensure_disabled(name, present, check, rep):
+    """Converge a retired (`enabled: false`) account to DISABLED.
+
+    One-way: the apply disables, never re-enables, and never deletes (ADR 0010).
+    An absent retired account is already as retired as it can get, so it is OK,
+    not a FAIL. Its member_of is skipped: nothing should be added to a retired
+    account.
+    """
+    if not present:
+        rep.ok("retired service account '{}' is absent".format(name))
+        return
+    rc, out, err = run("user", "show", name, "--attributes=userAccountControl")
+    uac = parse_uac(out) if rc == 0 else None
+    if uac is None:
+        rep.fail("user show '{}' (userAccountControl): {}".format(name, (err or out).strip()))
+        return
+    if uac & UF_ACCOUNTDISABLE:
+        return
+    if check:
+        rep.would("disable retired service account '{}'".format(name))
+        return
+    rc, out, err = run("user", "disable", name)
+    if rc != 0:
+        rep.fail("disable '{}': {}".format(name, (err or out).strip()))
+    else:
+        rep.changed_("disabled retired service account '{}'".format(name))
+
+
 def cmd_service_accounts(plan, check, rep):
     rc, out, err = run("user", "list")
     if rc != 0:
@@ -287,6 +328,9 @@ def cmd_service_accounts(plan, check, rep):
 
     for acc in plan.get("accounts", []):
         name = acc["name"]
+        if acc.get("enabled", True) is False:
+            _ensure_disabled(name, name in live_users, check, rep)
+            continue
         if name not in live_users:
             # Never auto-create: the password is a secret (OpenBao).
             rep.fail(
