@@ -7,6 +7,10 @@
 #     back to researchers. Cold starts are accepted (weights stay hot in page cache).
 #   - Each model is pinned to explicit GPUs (CUDA_VISIBLE_DEVICES). Researchers'
 #     default `cuda:0` starts at the LOW end, so models are placed from the HIGH end.
+#   - Researchers come first (`yieldGpus`, on by default): the llm-gpu-yield daemon
+#     unloads a model within seconds of another process starting on one of its GPUs,
+#     and a gate in front of each llama-server refuses to load onto a GPU in use.
+#     `llm-gpus` shows who holds what.
 #   - Weights live on node-local NVMe (`modelDir`, default /local/llm — off the
 #     impermanence rollback, never overflowed like /scratch). They are NOT nix store
 #     paths (tens of GB each); `llm-model-fetch` downloads them from Hugging Face at a
@@ -96,6 +100,26 @@ with lib; let
       doCheck = false;
     });
   llamaServer = getExe' llamaCpp "llama-server";
+
+  # --- GPU yielding (llm/gpu-yield.py) ------------------------------------------
+  # Researchers come first. `watch` (the llm-gpu-yield service) unloads any model
+  # whose GPUs another process starts using; `gate` wraps each model's command and
+  # refuses to load it onto a GPU that is in use. A process belongs to the LLM if it
+  # runs in llama-swap's cgroup; everything else on a GPU is a researcher's.
+  yieldOn = cfg.yieldGpus.enable;
+  gpuYieldConfig = pkgs.writeText "llm-gpu-yield.json" (builtins.toJSON {
+    api = "http://127.0.0.1:${toString cfg.port}";
+    nvidia_smi = getExe' config.hardware.nvidia.package.bin "nvidia-smi";
+    cgroup = "/system.slice/llama-swap.service";
+    models = mapAttrs (_: m: m.gpus) enabledModels;
+  });
+  # Stdlib-only, like scratch/*.py: writePython3Bin gives a build-time syntax check;
+  # ruff (ruff.toml) is the real lint gate, so style-only flake8 rules are off.
+  gpuYield = pkgs.writers.writePython3Bin "llm-gpu-yield" {
+    libraries = [];
+    flakeIgnore = ["E203" "E501" "E226" "W503" "W504"];
+  } (builtins.readFile ./llm/gpu-yield.py);
+  gpuYieldCmd = "${gpuYield}/bin/llm-gpu-yield --config ${gpuYieldConfig}";
 
   # --- models -------------------------------------------------------------------
   enabledModels = filterAttrs (_: m: m.enable) cfg.models;
@@ -285,6 +309,24 @@ in {
       description = "Models llama-swap may load; the attribute name is the model id clients request.";
     };
 
+    yieldGpus = {
+      enable = mkOption {
+        type = types.bool;
+        default = true;
+        description = ''
+          Give GPUs back to researchers: unload a model as soon as a process outside
+          llama-swap starts using one of its GPUs, and refuse to load a model onto a
+          GPU that is in use (the request fails instead). Researchers win over
+          in-flight LLM requests.
+        '';
+      };
+      interval = mkOption {
+        type = types.ints.positive;
+        default = 2;
+        description = "Seconds between GPU checks.";
+      };
+    };
+
     package = mkOption {
       type = types.package;
       readOnly = true;
@@ -325,8 +367,11 @@ in {
         # which ad-hoc user servers on a shared box are more likely to grab.
         startPort = 11100;
         models =
-          mapAttrs (_: m: {
-            cmd = concatStringsSep " " ([llamaServer] ++ serverArgs m);
+          mapAttrs (name: m: {
+            # Through the gate when yielding: it execs llama-server, or exits 75 at
+            # once (llama-swap answers the request with an error) while a researcher
+            # holds one of the model's GPUs.
+            cmd = concatStringsSep " " (optionals yieldOn [gpuYieldCmd "gate" name "--"] ++ [llamaServer] ++ serverArgs m);
             # PCI_BUS_ID: number GPUs the way nvidia-smi does. CUDA's default order is
             # "fastest first", which need not match, so `gpus = [3]` could land elsewhere.
             env = [
@@ -356,6 +401,41 @@ in {
         # Hand back GPUs promptly: llama-swap stops its llama-servers on SIGTERM.
         TimeoutStopSec = 60;
         ExecCondition = mkIf nvidiaOn (config.krg.nvidia.driverMatch "llm-driver-match" "Not starting llama-swap until the reboot.");
+        # The gate runs inside this unit and must see researchers' processes. The
+        # nixpkgs module's ProtectProc=invisible hides every other user's /proc
+        # entry, which would make their GPU use look like it had exited (the gate
+        # refuses to load at all if it notices this, rather than fail open).
+        ProtectProc = mkIf yieldOn (mkForce "default");
+      };
+    };
+
+    # The yield daemon. Restarts and stops with llama-swap (partOf). Same user and
+    # GPU group, so nvidia-smi works; no ProtectProc, for the reason above.
+    systemd.services.llm-gpu-yield = mkIf yieldOn {
+      description = "Unload LLMs from GPUs that researchers are using";
+      wantedBy = ["multi-user.target"];
+      after = ["llama-swap.service"];
+      partOf = ["llama-swap.service"];
+      serviceConfig = {
+        ExecStart = "${gpuYieldCmd} watch --interval ${toString cfg.yieldGpus.interval}";
+        ExecCondition = mkIf nvidiaOn (config.krg.nvidia.driverMatch "llm-yield-driver-match" "Not watching GPUs until the reboot.");
+        User = "llm";
+        Group = "llm";
+        SupplementaryGroups = ["cuda"];
+        # Errors (nvidia-smi, llama-swap down) are logged and retried inside the loop;
+        # this only covers a crash.
+        Restart = "always";
+        RestartSec = 5;
+        ProtectSystem = "strict";
+        ProtectHome = true;
+        PrivateTmp = true;
+        NoNewPrivileges = true;
+        ProtectKernelTunables = true;
+        ProtectKernelModules = true;
+        ProtectControlGroups = true;
+        LockPersonality = true;
+        RestrictRealtime = true;
+        RestrictAddressFamilies = ["AF_INET" "AF_INET6" "AF_UNIX"];
       };
     };
 
@@ -408,6 +488,9 @@ in {
       };
     };
 
-    environment.systemPackages = [llamaCpp];
+    environment.systemPackages =
+      [llamaCpp]
+      # `llm-gpus`: who holds each GPU, and which models are loaded or blocked.
+      ++ optional yieldOn (pkgs.writeShellScriptBin "llm-gpus" "exec ${gpuYieldCmd} status");
   };
 }
