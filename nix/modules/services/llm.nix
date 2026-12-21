@@ -135,6 +135,14 @@ with lib; let
 
   localPath = m: f: "${cfg.modelDir}/${m.repo}/${f.path}";
 
+  # Disk prompt cache (llama.cpp --cache-disk, experimental upstream): prompts that
+  # fall out of the RAM cache, and those still held at shutdown, are written here and
+  # loaded back by a later request, across unloads and restarts. One directory for
+  # every model: each file is tagged with the model + build it belongs to, and the
+  # size cap counts all of them. Holds conversation state, so it is private to llm.
+  diskCache = cfg.promptCacheDisk;
+  diskCacheDir = "${cfg.modelDir}/prompt-cache";
+
   manifest = pkgs.writeText "llm-models.manifest" (concatMapStrings (f: "${f.repo} ${f.revision} ${f.path} ${f.sha256}\n") allFiles);
 
   fetchModels = pkgs.writeShellApplication {
@@ -161,6 +169,21 @@ with lib; let
       # Without this, an explicit --parallel N splits contextSize into N fixed
       # slots of contextSize/N each.
       "--kv-unified"
+      # Host-RAM prompt cache. With --kv-unified, a slot that goes idle when another
+      # request starts is saved here and then CLEARED from the GPU pool; a session
+      # whose state is bigger than this limit is not saved at all, so its next
+      # request re-reads the whole context. See the cacheRam option.
+      "--cache-ram"
+      (toString m.cacheRam)
+    ]
+    # The disk cache sits behind the RAM cache (llama.cpp requires one for the other).
+    ++ optionals (diskCache.enable && m.cacheRam > 0) [
+      "--cache-disk"
+      diskCacheDir
+      "--cache-disk-max-size"
+      (toString diskCache.maxSize)
+    ]
+    ++ [
       "--n-gpu-layers"
       "999"
       "--flash-attn"
@@ -238,6 +261,22 @@ with lib; let
         type = types.ints.positive;
         default = 2;
         description = "Concurrent request slots.";
+      };
+      cacheRam = mkOption {
+        type = types.ints.unsigned;
+        # llama.cpp's default is 8192, smaller than one long session's state (a
+        # ~400k-token nano session is ~13 GB), so long sessions were dropped and
+        # re-read from scratch (~15 min at that length) every time they went idle
+        # while another request ran (seen on waiter, 2026-12-20).
+        default = 65536;
+        description = ''
+          Ceiling (MiB) on llama-server's host-RAM prompt cache, where idle and
+          evicted sessions are kept so they come back without re-reading their
+          context. Nothing is reserved: it grows as sessions are saved, an entry is
+          freed when its session resumes (it moves back to the GPU) or when the
+          oldest entries make room, and all of it is freed when the model unloads
+          (ttl, yield, swap). 0 disables the cache.
+        '';
       };
       ttl = mkOption {
         type = types.ints.unsigned;
@@ -327,6 +366,43 @@ in {
       };
     };
 
+    promptCacheDisk = {
+      enable = mkOption {
+        type = types.bool;
+        default = true;
+        description = ''
+          Spill prompt caches to `<modelDir>/prompt-cache` on node-local NVMe, so a
+          long session comes back in seconds instead of re-reading its context after
+          its RAM entry is evicted or the model unloads (idle ttl, the yield daemon,
+          a model swap). On unload llama-server first writes what it still holds;
+          llama-swap allows that `unloadTimeout` (10 s) before killing it, so the
+          yield daemon's unload can take up to 10 s longer to free the GPUs. When
+          llama-swap itself stops (a deploy) the grace is 1 s, so most of that
+          final write is lost. If the directory is missing or unwritable,
+          llama-server runs without the disk cache.
+        '';
+      };
+      maxSize = mkOption {
+        type = types.ints.positive;
+        default = 131072;
+        description = ''
+          Size cap (MiB), enforced by llama-server: saving a new prompt removes the
+          least recently used files first. llama.cpp's own default is unlimited,
+          and /local is shared with users' /local/<user> caches.
+        '';
+      };
+      maxAge = mkOption {
+        type = types.strMatching "[0-9]+[smhdw]";
+        default = "7d";
+        description = ''
+          Files unused for this long are deleted (systemd-tmpfiles, daily).
+          llama-server has no age limit of its own, and keeps files from another
+          model or llama.cpp build (which it can never load) until the size cap
+          pushes them out. Loading a file refreshes its timestamp.
+        '';
+      };
+    };
+
     package = mkOption {
       type = types.package;
       readOnly = true;
@@ -386,7 +462,14 @@ in {
 
     systemd.services.llama-swap = {
       unitConfig.RequiresMountsFor = [cfg.modelDir];
+      # The disk cache dir is created by llm-model-dir. `wants`, not `requires`:
+      # if it can't be created, llama-swap still starts, the "-" below skips the
+      # missing path, and llama-server runs without the disk cache.
+      wants = optional diskCache.enable "llm-model-dir.service";
+      after = optional diskCache.enable "llm-model-dir.service";
       serviceConfig = {
+        # The nixpkgs unit is ProtectSystem=strict.
+        ReadWritePaths = optional diskCache.enable "-${diskCacheDir}";
         # GPU access on this fleet is the `cuda` group (devices root:cuda 0770).
         # A static user + SupplementaryGroups, NOT a membership in /etc/group: the
         # cuda group's members are rewritten from AD every 10 min (ad-group-sync).
@@ -400,6 +483,10 @@ in {
         MemoryDenyWriteExecute = mkForce false;
         # Hand back GPUs promptly: llama-swap stops its llama-servers on SIGTERM.
         TimeoutStopSec = 60;
+        # Under memory pressure, earlyoom (profiles/base.nix) should kill the LLM
+        # before a researcher's job: llama-server, which inherits this, can hold up
+        # to cacheRam of prompt cache on top of its own memory.
+        OOMScoreAdjust = 500;
         ExecCondition = mkIf nvidiaOn (config.krg.nvidia.driverMatch "llm-driver-match" "Not starting llama-swap until the reboot.");
         # The gate runs inside this unit and must see researchers' processes. The
         # nixpkgs module's ProtectProc=invisible hides every other user's /proc
@@ -456,7 +543,9 @@ in {
       unitConfig.RequiresMountsFor = [cfg.modelDir];
       serviceConfig = {
         Type = "oneshot";
-        ExecStart = "${pkgs.coreutils}/bin/install -d -m 0755 -o llm -g llm ${escapeShellArg cfg.modelDir}";
+        ExecStart =
+          ["${pkgs.coreutils}/bin/install -d -m 0755 -o llm -g llm ${escapeShellArg cfg.modelDir}"]
+          ++ optional diskCache.enable "${pkgs.coreutils}/bin/install -d -m 0700 -o llm -g llm ${escapeShellArg diskCacheDir}";
       };
     };
 
@@ -480,6 +569,11 @@ in {
         NoNewPrivileges = true;
       };
     };
+    # Age out unused disk-cache files (systemd-tmpfiles-clean, daily). `e` only
+    # cleans an existing directory, never creates it, so it is harmless while the
+    # nofail /local mount is absent (see the model dir comment above).
+    systemd.tmpfiles.rules = optional diskCache.enable "e ${diskCacheDir} - - - ${diskCache.maxAge}";
+
     systemd.timers.llm-model-fetch = {
       wantedBy = ["timers.target"];
       timerConfig = {
