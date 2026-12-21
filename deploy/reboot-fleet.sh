@@ -90,6 +90,21 @@ hostkey="yes"
 [[ "${DEPLOY_SSH_ACCEPT_NEW:-false}" == "true" ]] && hostkey="accept-new"
 sshopts=(-o "StrictHostKeyChecking=${hostkey}" -o BatchMode=yes -o ConnectTimeout=15)
 [[ -f "$DEPLOY_SSH_KEY" ]] && sshopts=(-i "$DEPLOY_SSH_KEY" "${sshopts[@]}")
+# NixOS hosts get the post-quantum hybrid deploy key offered first (ADR 0025; see
+# deploy/lib.sh), with ed25519 as the fallback. The e4e-nas appliance (DSM OpenSSH
+# 8.2) can't parse the hybrid key type, so it keeps the plain ed25519 options.
+DEPLOY_SSH_PQ_KEY="${DEPLOY_SSH_PQ_KEY:-/var/lib/krg-admin/.ssh/id_mldsa44_ed25519}"
+sshopts_pq=("${sshopts[@]}")
+[[ -f "$DEPLOY_SSH_PQ_KEY" ]] && sshopts_pq=(-i "$DEPLOY_SSH_PQ_KEY" "${sshopts[@]}")
+declare -A CLASSICAL_ONLY=([e4e-nas]=1)
+# ssh options for one host: hybrid-first for NixOS, ed25519-only for the appliance.
+opts_for() {
+  if [[ -n "${CLASSICAL_ONLY[$1]:-}" ]]; then
+    hostopts=("${sshopts[@]}")
+  else
+    hostopts=("${sshopts_pq[@]}")
+  fi
+}
 
 # How long to wait for a host to come back after the reboot, and how often to poll.
 # Generous by default — DSM and waiter (ZFS + impermanence) both boot slowly.
@@ -101,7 +116,7 @@ REBOOT_POLL_INTERVAL="${REBOOT_POLL_INTERVAL:-10}"
 # than the reboot silently failing and SSH never dropping). Present on any modern
 # Linux kernel, DSM included.
 boot_id() {
-  ssh "${sshopts[@]}" "$1" 'cat /proc/sys/kernel/random/boot_id' 2>/dev/null
+  ssh "${hostopts[@]}" "$1" 'cat /proc/sys/kernel/random/boot_id' 2>/dev/null
 }
 
 reboot_host() {
@@ -117,7 +132,7 @@ reboot_host() {
   # this exit code — is the source of truth. Capture output to surface on timeout.
   # $cmd is an in-script constant; expanding it client-side is intended (SC2029).
   # shellcheck disable=SC2029
-  issue_out="$(ssh "${sshopts[@]}" "$target" "$cmd" 2>&1)" || true
+  issue_out="$(ssh "${hostopts[@]}" "$target" "$cmd" 2>&1)" || true
   echo "${host}: reboot issued (boot_id ${before}); waiting up to ${REBOOT_WAIT_TIMEOUT}s for it to come back…"
 
   while (( waited < REBOOT_WAIT_TIMEOUT )); do
@@ -142,6 +157,7 @@ reboot_host() {
 for host in "${ORDER[@]}"; do
   target="${USER_OVERRIDE[$host]:-$ADMIN}@${ADDR[$host]}"
   cmd="${REBOOT_CMD_OVERRIDE[$host]:-$DEFAULT_REBOOT_CMD}"
+  opts_for "$host"
   echo "::group::reboot ${host} (${target})"
   if ! reboot_host "$host" "$target" "$cmd"; then
     echo "::endgroup::"

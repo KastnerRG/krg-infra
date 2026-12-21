@@ -261,6 +261,9 @@ in {
   #       lab-owned bot-account PAT stored in OpenBao — tracked in #121.
   #   /var/lib/krg-admin/.ssh/id_ed25519
   #       krg-admin's private key to the fleet (already required by ansible-apply).
+  #   /var/lib/krg-admin/.ssh/id_mldsa44_ed25519 (NOT operator-provisioned)
+  #       the post-quantum hybrid fleet key, generated once by krg-admin-pq-key below.
+  #       The NixOS legs offer it first (deploy/lib.sh), with ed25519 as the fallback.
   #   /var/lib/krg-admin/.secrets/openbao-role-id
   #   /var/lib/krg-admin/.secrets/openbao-secret-id
   #       krg-deploy's OpenBao AppRole creds (role_id is non-secret, secret_id is).
