@@ -80,11 +80,16 @@ _: {
           sha256 = "8684b6ce25ab0206fb4fdcf61d491ad9ae9d685c5f0282b580aee67778061345";
         };
         gpus = [0 1 2 3];
-        # Shared by both slots. Measured 2026-12-20: 22.6 GB loaded, 22.7 GB peak
+        # Three slots: an agent session plus two subagents each keep their own
+        # prompt cache. With two, the third request evicts a session and it rereads
+        # its whole context (minutes, at a few hundred k tokens). The slots share
+        # one KV pool, so the third adds no KV memory. Shared by all slots.
+        # Measured 2026-12-20 (with 2 slots): 22.6 GB loaded, 22.7 GB peak
         # on a 95k-token prompt, on GPU 3 (the fullest of the four). The full 1M
         # trained context does not fit: the MTP draft context fails to allocate,
         # even with an 8-bit KV cache.
         contextSize = 786432;
+        parallel = 3;
       };
     };
   };
