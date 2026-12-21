@@ -28,6 +28,18 @@ with lib; let
   # the value in admin-passwords.json. Accounts absent from that file stay
   # password-less (console-locked, key-only SSH).
   adminHashedPasswords = builtins.fromJSON (builtins.readFile ../keys/admin-passwords.json);
+
+  # Post-quantum split of admins.json (ADR 0025). admins.json holds BOTH the
+  # classical Ed25519 lines (still needed by fabricant + e4e-nas, whose OpenSSH
+  # 10.0 / 8.2 can't verify hybrid keys; ansible selects only those) and the hybrid
+  # ssh-mldsa44-ed25519 lines. With krg.adminKeysPqOnly, NixOS hosts drop the
+  # classical ones.
+  isClassical = k: hasPrefix "ssh-ed25519" k || hasPrefix "sk-ssh-ed25519" k;
+  allKeys = adminKeys.${account};
+  keys =
+    if config.krg.adminKeysPqOnly
+    then filter (k: !isClassical k) allKeys
+    else allKeys;
 in {
   options.krg.adminAccount = mkOption {
     type = types.enum ["krg-admin" "e4e-admin"];
@@ -35,12 +47,35 @@ in {
     description = "Which baseline administrator account this machine gets.";
   };
 
+  options.krg.adminKeysPqOnly = mkOption {
+    type = types.bool;
+    # OFF until admins.json holds a hybrid key for krg-deploy (the CD identity) and
+    # for each admin who needs in: on today's Ed25519-only file this would leave
+    # the account keyless. The assertion below refuses that at eval time (CI red)
+    # instead of letting CD lock itself out of the host.
+    default = false;
+    description = ''
+      Authorize only the post-quantum hybrid (non-Ed25519) keys from
+      nix/keys/admins.json for the break-glass admin (ADR 0025).
+    '';
+  };
+
   config = {
+    assertions = mkIf config.krg.adminKeysPqOnly [
+      {
+        assertion = keys != [];
+        message = "krg.adminKeysPqOnly: admins.json has no hybrid (non-Ed25519) key for ${account}; the account would be keyless.";
+      }
+      {
+        assertion = any (k: hasSuffix "@krg-deploy" k) keys;
+        message = "krg.adminKeysPqOnly: admins.json has no hybrid @krg-deploy key for ${account}; CD would lose SSH access to this host. Commit krg-deploy's /var/lib/krg-admin/.ssh/id_mldsa44_ed25519.pub first.";
+      }
+    ];
     krg.users.users.${account} = {
       description = "Baseline administrator (${account})";
       groups = ["wheel"];
       sudoNoPassword = true;
-      authorizedKeys = adminKeys.${account};
+      authorizedKeys = keys;
       # Home OFF /home: the break-glass admin must work when /home is a network
       # mount (e.g. waiter mounts /home from NFS via krg.nfsHome). A /home/<admin>
       # home would be shadowed by that mount and unavailable whenever the NFS
