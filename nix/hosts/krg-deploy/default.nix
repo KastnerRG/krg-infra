@@ -1,5 +1,6 @@
 {
   pkgs,
+  lib,
   config,
   ...
 }: {
@@ -228,6 +229,32 @@
   #   tofu   — krg-deploy AppRole login → bao kv get per target (+ the
   #            TOFU_STATE_PASSPHRASE Actions secret for state encryption).
   #   ansible (synology) — krg-deploy AppRole login → bao kv get → extra_vars.
+  # ── Post-quantum hybrid deploy key (ADR 0025 step 3) ────────────────────────
+  # The control node's second fleet identity: ssh-mldsa44-ed25519, generated ON
+  # this box (the private half never leaves it) the first time this unit runs, then
+  # left alone — like sshd host keys. Its public half is committed to
+  # nix/keys/admins.json by hand (read `cat /var/lib/krg-admin/.ssh/id_mldsa44_ed25519.pub`;
+  # public, not secret), after which the deploy offers it to NixOS hosts and keeps
+  # the ed25519 key only for fabricant + e4e-nas (their OpenSSH can't verify
+  # hybrid keys). Comment deliberately does NOT contain "krg-admin@krg-deploy":
+  # ansible ssh_hardening finds the root deploy key by that substring and asserts
+  # exactly one match.
+  systemd.services.krg-admin-pq-key = {
+    description = "Generate krg-admin's post-quantum hybrid SSH key (once)";
+    wantedBy = ["multi-user.target"];
+    unitConfig.ConditionPathExists = "!/var/lib/krg-admin/.ssh/id_mldsa44_ed25519";
+    serviceConfig = {
+      Type = "oneshot";
+      User = "krg-admin";
+      UMask = "0077";
+    };
+    script = ''
+      install -d -m 0700 /var/lib/krg-admin/.ssh
+      ${lib.getExe' pkgs.openssh "ssh-keygen"} -q -t ssh-mldsa44-ed25519 -N "" \
+        -C krg-admin-pq@krg-deploy -f /var/lib/krg-admin/.ssh/id_mldsa44_ed25519
+    '';
+  };
+
   services.github-runners.krg-deploy = {
     enable = true;
     name = "krg-deploy";
