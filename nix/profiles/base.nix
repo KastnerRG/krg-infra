@@ -105,7 +105,8 @@ in {
     i18n.defaultLocale = "en_US.UTF-8";
 
     # SSH hardening (replaces Ansible SSH hardening task): key-only auth,
-    # and only ed25519 public keys are accepted — RSA/ECDSA are rejected.
+    # and only PQ-hybrid (ssh-mldsa44-ed25519) or, until 2027-03-01, ed25519
+    # public keys are accepted — RSA/ECDSA are rejected.
     services.openssh = {
       # mkDefault so the mobility tier can drop the listener: profiles/laptop.nix
       # sets `enable = mkForce false` — a portable box on the flat-public sealab
@@ -124,8 +125,10 @@ in {
         KbdInteractiveAuthentication = false;
         PermitRootLogin = "no";
         X11Forwarding = false;
-        # Restrict pubkey auth to ed25519 only (rejects ssh-rsa/rsa-sha2-*).
-        PubkeyAcceptedAlgorithms = "ssh-ed25519,ssh-ed25519-cert-v01@openssh.com,sk-ssh-ed25519@openssh.com,sk-ssh-ed25519-cert-v01@openssh.com";
+        # Pubkey auth: PQ-hybrid ssh-mldsa44-ed25519 (the target) plus Ed25519 /
+        # sk-Ed25519 as a dated classical exception (ADR 0025; list and expiry in
+        # nix/crypto/policy.json). RSA and ECDSA stay rejected.
+        PubkeyAcceptedAlgorithms = concatStringsSep "," crypto.ssh.pubkeyAcceptedAlgorithms;
         # Post-quantum hybrid key exchange ONLY (ADR 0025): replaces the NixOS
         # default list, which still falls back to classical curve25519 / DH-GEX.
         # Reconciled before enabling: a fleet-wide sshd journal sweep

@@ -12,7 +12,10 @@ ssh_root_allowed_sources: []
 # the ONLY key authorized for root when source-restriction is on. Humans are revoked.
 ssh_deploy_key_marker: "krg-admin@krg-deploy"
 ssh_restrict_algorithms: false
-# ed25519-only set, matching the NixOS guest policy (nix/profiles/base.nix).
+# ed25519-only set. NOT read from nix/crypto/policy.json: the NixOS list adds
+# ssh-mldsa44-ed25519 (OpenSSH >=10.6), which Debian 13's OpenSSH 10.0 cannot parse,
+# so `sshd -t` would reject the drop-in. Hybrid user keys therefore do NOT work on
+# PVE hosts yet; admins keep an ed25519 key in nix/keys/admins.json for them.
 ssh_pubkey_algorithms: "ssh-ed25519,ssh-ed25519-cert-v01@openssh.com,sk-ssh-ed25519@openssh.com,sk-ssh-ed25519-cert-v01@openssh.com"
 # Post-quantum hybrid KEX only (ADR 0025). OFF by default: unlike the NixOS fleet,
 # the Debian/PVE hosts were NOT reconciled — Debian 13's OpenSSH 10.0 predates

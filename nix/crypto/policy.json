@@ -5,7 +5,30 @@
     "kexAlgorithms": [
       "mlkem768x25519-sha256",
       "sntrup761x25519-sha512@openssh.com"
+    ],
+    "_pubkey_comment": "Signature algorithms sshd accepts for public-key login. Target: ssh-mldsa44-ed25519 (ML-DSA-44 + Ed25519 hybrid; OpenSSH >=10.6; generate with `ssh-keygen -t ssh-mldsa44-ed25519`). The cert name really is `ssh-mldsa44-ed25519-cert` (no -v01@openssh.com suffix), exactly as `ssh -Q PubkeyAcceptedAlgorithms` prints it. The ed25519 + sk-ed25519 entries are the CLASSICAL exception `ssh-ed25519-user-keys` below and are removed at its expiry. NixOS-only for now: Debian 13's OpenSSH 10.0 doesn't know the mldsa names (sshd -t would reject the config), so ansible ssh_hardening keeps its own list.",
+    "pubkeyAcceptedAlgorithms": [
+      "ssh-mldsa44-ed25519",
+      "ssh-mldsa44-ed25519-cert",
+      "ssh-ed25519",
+      "ssh-ed25519-cert-v01@openssh.com",
+      "sk-ssh-ed25519@openssh.com",
+      "sk-ssh-ed25519-cert-v01@openssh.com"
     ]
   },
-  "exceptions": []
+  "exceptions": [
+    {
+      "id": "ssh-ed25519-user-keys",
+      "where": "ssh.pubkeyAcceptedAlgorithms",
+      "algorithms": [
+        "ssh-ed25519",
+        "ssh-ed25519-cert-v01@openssh.com",
+        "sk-ssh-ed25519@openssh.com",
+        "sk-ssh-ed25519-cert-v01@openssh.com"
+      ],
+      "why": "Every existing user and admin key is Ed25519; people rotate to ssh-mldsa44-ed25519 first (ADR 0025 step 4). Hardware (sk-*) keys have no PQ-hybrid FIDO equivalent yet.",
+      "owner": "chris",
+      "expires": "2027-03-01"
+    }
+  ]
 }

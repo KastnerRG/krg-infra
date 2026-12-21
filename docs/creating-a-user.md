@@ -65,13 +65,28 @@ admit whatever group their config names (e.g. a lab-users group) — not the DC.
 
 ### 4. Add the user's SSH public key to AD
 
+**Key type (ADR 0025):** new keys should be the post-quantum hybrid
+`ssh-mldsa44-ed25519` (needs OpenSSH 10.6+ on the user's machine):
+
+```bash
+ssh-keygen -t ssh-mldsa44-ed25519 -C you@laptop    # ~1.9 KB public key; fits sshPublicKey
+```
+
+Ed25519 keys are still accepted on NixOS hosts **until 2027-03-01**, then refused.
+`sshPublicKey` is multi-valued, so during the switch use `add:` in step (b) to keep
+the old key alongside the new one, confirm the hybrid key logs in, then delete the
+Ed25519 value. Windows: use the `ssh.exe` bundled with Git for Windows (the built-in
+Windows OpenSSH can't make or use hybrid keys). e4e-nas (DSM) and the Proxmox host
+can't verify hybrid keys yet, so anyone who also logs in there keeps an Ed25519 key
+for them.
+
 Requires the [schema extension](#appendix-one-time-schema-extension). The auxiliary
 class must be **committed before** the attribute it permits, so this is two
 separate modifies — one to attach `ldapPublicKey`, one to set the key:
 
 ```bash
 USER='<username>'
-KEY='ssh-ed25519 AAAA...your-public-key... you@laptop'   # ed25519 only (RSA is rejected)
+KEY='ssh-mldsa44-ed25519 AAAA...your-public-key... you@laptop'   # hybrid PQ (preferred) or ed25519; RSA/ECDSA rejected
 DN=$(sudo samba-tool user show "$USER" | sed -n 's/^dn: //p' | head -1)
 
 # a. attach the aux class
