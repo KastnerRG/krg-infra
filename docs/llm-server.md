@@ -83,9 +83,24 @@ starts, its cache is moved out of the GPU pool into a host-RAM prompt cache (up 
 64 GiB, `cacheRam`), and restored when the session's next request comes in. Without
 that, a long session re-reads its whole context: about 15 minutes for 400k tokens on
 `nano`, while every other session's output slows to a crawl. The RAM is freed when
-a session resumes, when older sessions make room, or when the model unloads. Every
-unload (idle `ttl`, the yield daemon, switching models, a deploy that restarts
-llama-swap) loses all caches, so long sessions re-read once afterwards.
+a session resumes, when older sessions make room, or when the model unloads.
+
+**…and on disk.** Sessions pushed out of RAM, and those still held when a model
+unloads, are written to `/local/llm/prompt-cache` (`promptCacheDisk`) and loaded
+back by the session's next request, even after an unload or restart. Loading ~13 GB
+from NVMe takes seconds; re-reading 400k tokens takes 15 minutes. Limits:
+
+- **Size:** 128 GiB. Saving a new prompt removes the least recently used first.
+- **Age:** files unused for 7 days are deleted (systemd-tmpfiles, daily).
+- **Privacy:** the directory holds conversation state, so only `llm` can read it
+  (`0700`).
+- **Unloads take up to 10 s longer**, while llama-server writes what it still holds.
+  That includes the yield daemon's unloads. A deploy that restarts llama-swap only
+  gives it 1 s, so sessions not yet on disk re-read once after a deploy.
+
+llama.cpp marks the disk cache experimental. To turn it off:
+`krg.llm.promptCacheDisk.enable = false`. To empty it:
+`sudo rm -rf /local/llm/prompt-cache/*` while no model is loaded.
 
 **Leave room in `max_tokens`.** Both models think before they answer, and the
 thinking counts against `max_tokens`. With a small limit (Nano at 1,500, for
