@@ -16,7 +16,11 @@ krg_trusted_file: "{{ (inventory_dir | dirname) | dirname }}/nix/networks/truste
 
 # e4e-nas is E4E hardware → admin slot is `e4e-admin`. If you ever add a
 # krg-side NAS to this subtree, override these in that host's host_vars.
-admin_ssh_keys: "{{ (lookup('file', krg_keys_file) | from_json)['e4e-admin'] }}"
+# ONLY the classical Ed25519 / sk-Ed25519 lines (ADR 0025): DSM's OpenSSH 8.2 can't
+# verify ssh-mldsa44-ed25519 hybrid keys. Also applied by synology_users when it
+# writes authorized_keys straight from admins.json.
+krg_admin_key_match: "^(ssh-ed25519|sk-ssh-ed25519)"
+admin_ssh_keys: "{{ (lookup('file', krg_keys_file) | from_json)['e4e-admin'] | select('match', krg_admin_key_match) | list }}"
 admin_password_hash: "{{ (lookup('file', krg_admin_passwords_file) | from_json).get('e4e-admin', '') }}"
 
 # Trusted nets / IPSets (consumed by synology_security for the autoblock allow-list).

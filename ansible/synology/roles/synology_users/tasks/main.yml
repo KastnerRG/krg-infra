@@ -257,7 +257,7 @@
   ansible.builtin.script: >-
     apply_users.py authorized-keys
     --username {{ item.name | quote }}
-    --keys-b64 {{ (_all_admin_keys[(item.ssh_keys_from | regex_replace('^.*#', ''))] | default([])) | to_json | b64encode | quote }}
+    --keys-b64 {{ (_all_admin_keys[(item.ssh_keys_from | regex_replace('^.*#', ''))] | default([]) | select('match', krg_admin_key_match | default('^(ssh-ed25519|sk-ssh-ed25519)')) | list) | to_json | b64encode | quote }}
     {{ '--check' if ansible_check_mode else '' }}
   register: keys_apply
   changed_when: "'CHANGED' in keys_apply.stdout or 'WOULD-CHANGE' in keys_apply.stdout"
