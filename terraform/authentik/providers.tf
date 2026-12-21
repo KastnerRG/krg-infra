@@ -29,7 +29,7 @@ terraform {
       # server 2026.8.5 failed every policy/user read ("no value given for required
       # property last_updated / password_locked") and took Phase 3 red. Bump this
       # together with the server's month upgrade, never ahead of it.
-      version = "~> 2026.8.0"
+      version = "~> 2026.11.0"
     }
     vault = {
       source  = "hashicorp/vault"
