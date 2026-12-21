@@ -161,6 +161,12 @@ with lib; let
       # Without this, an explicit --parallel N splits contextSize into N fixed
       # slots of contextSize/N each.
       "--kv-unified"
+      # Host-RAM prompt cache. With --kv-unified, a slot that goes idle when another
+      # request starts is saved here and then CLEARED from the GPU pool; a session
+      # whose state is bigger than this limit is not saved at all, so its next
+      # request re-reads the whole context. See the cacheRam option.
+      "--cache-ram"
+      (toString m.cacheRam)
       "--n-gpu-layers"
       "999"
       "--flash-attn"
@@ -238,6 +244,22 @@ with lib; let
         type = types.ints.positive;
         default = 2;
         description = "Concurrent request slots.";
+      };
+      cacheRam = mkOption {
+        type = types.ints.unsigned;
+        # llama.cpp's default is 8192, smaller than one long session's state (a
+        # ~400k-token nano session is ~13 GB), so long sessions were dropped and
+        # re-read from scratch (~15 min at that length) every time they went idle
+        # while another request ran (seen on waiter, 2026-12-20).
+        default = 65536;
+        description = ''
+          Ceiling (MiB) on llama-server's host-RAM prompt cache, where idle and
+          evicted sessions are kept so they come back without re-reading their
+          context. Nothing is reserved: it grows as sessions are saved, an entry is
+          freed when its session resumes (it moves back to the GPU) or when the
+          oldest entries make room, and all of it is freed when the model unloads
+          (ttl, yield, swap). 0 disables the cache.
+        '';
       };
       ttl = mkOption {
         type = types.ints.unsigned;
@@ -400,6 +422,10 @@ in {
         MemoryDenyWriteExecute = mkForce false;
         # Hand back GPUs promptly: llama-swap stops its llama-servers on SIGTERM.
         TimeoutStopSec = 60;
+        # Under memory pressure, earlyoom (profiles/base.nix) should kill the LLM
+        # before a researcher's job: llama-server, which inherits this, can hold up
+        # to cacheRam of prompt cache on top of its own memory.
+        OOMScoreAdjust = 500;
         ExecCondition = mkIf nvidiaOn (config.krg.nvidia.driverMatch "llm-driver-match" "Not starting llama-swap until the reboot.");
         # The gate runs inside this unit and must see researchers' processes. The
         # nixpkgs module's ProtectProc=invisible hides every other user's /proc

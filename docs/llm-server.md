@@ -78,6 +78,15 @@ The pool sizes are set by GPU memory, not by the models: Glimmer has to fit on o
 24 GB GPU, and Nano's full 1M doesn't fit on four. If two requests together fill
 the pool, the newer one is paused and resumed when space frees up.
 
+**Idle sessions are kept in RAM.** When a session goes idle and another request
+starts, its cache is moved out of the GPU pool into a host-RAM prompt cache (up to
+64 GiB, `cacheRam`), and restored when the session's next request comes in. Without
+that, a long session re-reads its whole context: about 15 minutes for 400k tokens on
+`nano`, while every other session's output slows to a crawl. The RAM is freed when
+a session resumes, when older sessions make room, or when the model unloads. Every
+unload (idle `ttl`, the yield daemon, switching models, a deploy that restarts
+llama-swap) loses all caches, so long sessions re-read once afterwards.
+
 **Leave room in `max_tokens`.** Both models think before they answer, and the
 thinking counts against `max_tokens`. With a small limit (Nano at 1,500, for
 example) a model can spend it all thinking and return an empty answer with
