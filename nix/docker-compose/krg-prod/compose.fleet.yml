@@ -58,7 +58,7 @@ services:
   # `fleet prepare db` is idempotent, so it's safe to run on every `up`. The server
   # waits on this completing successfully (depends_on condition below).
   fleet_migrate:
-    image: fleetdm/fleet:v4.96.1@sha256:3769565f66511efee551c7f4122175fe04e5943546d658bb00e684d297de9314 # latest stable (2026-07; check github.com/fleetdm/fleet/releases at bring-up)
+    image: fleetdm/fleet:v5.0.1@sha256:d275699e4c9697b241eda92d73c3716edac27c8e5a4336513761851161e7350c # latest stable (2026-07; check github.com/fleetdm/fleet/releases at bring-up)
     command: ["fleet", "prepare", "db", "--no-prompt"]
     env_file:
       - ./fleet/fleet.env
@@ -71,7 +71,7 @@ services:
       - fleet
 
   fleet:
-    image: fleetdm/fleet:v4.96.1@sha256:3769565f66511efee551c7f4122175fe04e5943546d658bb00e684d297de9314 # keep in lockstep with fleet_migrate above
+    image: fleetdm/fleet:v5.0.1@sha256:d275699e4c9697b241eda92d73c3716edac27c8e5a4336513761851161e7350c # keep in lockstep with fleet_migrate above
     command: ["fleet", "serve"]
     env_file:
       - ./fleet/fleet.env
