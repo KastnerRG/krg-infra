@@ -80,16 +80,22 @@ _: {
           sha256 = "8684b6ce25ab0206fb4fdcf61d491ad9ae9d685c5f0282b580aee67778061345";
         };
         gpus = [0 1 2 3];
-        # Three slots: an agent session plus two subagents each keep their own
-        # prompt cache. With two, the third request evicts a session and it rereads
-        # its whole context (minutes, at a few hundred k tokens). The slots share
-        # one KV pool, so the third adds no KV memory. Shared by all slots.
-        # Measured 2026-12-20 (with 2 slots): 22.6 GB loaded, 22.7 GB peak
-        # on a 95k-token prompt, on GPU 3 (the fullest of the four). The full 1M
-        # trained context does not fit: the MTP draft context fails to allocate,
-        # even with an 8-bit KV cache.
+        # Two slots sharing one 786k KV pool, so each session may use half:
+        # clients cap nano at 393,216 tokens of context (opencode
+        # `limit.context`, output included). Then the two active sessions always
+        # fit together and the pool can never overflow. When it does overflow,
+        # llama-server pauses the newest request and re-reads its whole prompt
+        # later (--kv-unified-preempt): with three slots and long sessions
+        # (270k + 317k + 200k), that stalled every session for 10+ minutes at a
+        # time (2026-12-20). A third request now waits for a free slot instead,
+        # and its session comes back from the prompt cache (cacheRam, disk) in
+        # seconds rather than being re-read.
+        # Measured 2026-12-20: 22.6 GB loaded, 22.7 GB peak on a 95k-token prompt,
+        # on GPU 3 (the fullest of the four); a third slot added ~6 MiB. The full
+        # 1M trained context does not fit: the MTP draft context fails to
+        # allocate, even with an 8-bit KV cache.
         contextSize = 786432;
-        parallel = 3;
+        parallel = 2;
       };
     };
   };
