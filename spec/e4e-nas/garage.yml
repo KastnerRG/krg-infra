@@ -23,7 +23,14 @@ deployment:
   # no config changes needed. Our cluster is fresh (no buckets/keys/data),
   # so worst case is re-running `layout assign + apply` (the role does it
   # idempotently). Pinned per ADR 0002 — bump deliberately + verify changelog.
-  image_tag: v2.3.0
+  #
+  # v2.3.0 → v2.6.0 (2026-12): v2.5.0 is ONE-WAY ("once a node is upgraded, you
+  # must not downgrade it") and restricts bucket-lifecycle calls to owner keys (we
+  # set no lifecycle rules). v2.6.0 serves Garage's own web admin at /ui/ on the
+  # admin port (3903, trusted nets only, needs the admin token) — no new port.
+  # The role snapshots the metadata DB before any image change (README
+  # "Upgrading the Garage image"), since s3-data has no DSM snapshots.
+  image_tag: v2.6.0
   container_name: garage
   network_mode: host                      # single-node — host is simplest; revisit if a 2nd node lands
   # On-disk paths are explicit (no volume guessing). The terraform-tracked
@@ -108,7 +115,10 @@ cluster:
 # "redeploy + re-apply" — cheap.
 ui:
   image: noooste/garage-ui
-  image_tag: "v0.8.0"                     # tags are v-prefixed on Docker Hub; v2.x admin API required (latest as of 2026-06; bump per ADR 0002 w/ changelog)
+  # v0.8.0 → v0.15.0 (2026-12): every key render-ui-config writes still exists;
+  # with no `access_control:` section, v0.9's fine-grained access keeps the old
+  # behaviour (admin_roles decide); same UID 1000, WORKDIR /app, /app/config.yaml.
+  image_tag: "v0.15.0"                    # tags are v-prefixed on Docker Hub; v2.x admin API required (bump per ADR 0002 w/ changelog)
   container_name: garage-ui
   # Same /volume1 → /volume2 repoint as deployment.* above (2026-07-29) — the
   # terraform-tracked FileStation folder is `/docker/garage-ui`, which now

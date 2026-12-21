@@ -312,6 +312,84 @@ def test_deploy_image_drift_triggers_compose_up(monkeypatch, capsys):
     # compose-up MUST be called even when only the image drifted (the compose
     # file is unchanged on disk but `docker compose up` re-pulls + recreates).
     assert any("compose" in c and "up" in c for c in runs)
+    # ...and the metadata snapshot is taken with the OLD binary, BEFORE compose up.
+    snap = [i for i, c in enumerate(runs) if c[-2:] == ("meta", "snapshot")]
+    up = [i for i, c in enumerate(runs) if "compose" in c and "up" in c]
+    assert snap and runs[snap[0]][:4] == ("docker", "exec", a.container_name, "/garage")
+    assert snap[0] < up[0]
+    assert "meta_snapshot" in payload
+
+
+def _deploy_desired_compose(a):
+    return m.COMPOSE_TEMPLATE % {
+        "container_name": a.container_name,
+        "image": a.image,
+        "image_tag": a.image_tag,
+        "network_mode": a.network_mode,
+        "restart_policy": a.restart_policy,
+        "rust_log": a.rust_log,
+        "meta_dir": a.meta_dir,
+        "data_dir": a.data_dir,
+        "config_path": a.config_path,
+    }
+
+
+def test_deploy_image_drift_snapshot_failure_blocks_upgrade(monkeypatch, capsys):
+    """No metadata snapshot -> no image change (upgrades can be one-way)."""
+    a = _deploy_args(image_tag="v1.2.0")
+    monkeypatch.setattr(m, "_read", lambda p: _deploy_desired_compose(a))
+    monkeypatch.setattr(m.os.path, "exists", lambda p: True)
+    monkeypatch.setattr(m, "_container_running", lambda n: True)
+    monkeypatch.setattr(m, "_container_image", lambda n: "dxflrs/garage:v1.1.0")
+    monkeypatch.setattr(m.os, "makedirs", lambda p, exist_ok=False: None)
+    runs = []
+
+    def fake_run(*cmd, **kw):
+        runs.append(cmd)
+        if cmd[-2:] == ("meta", "snapshot"):
+            return _RunResult(1, stderr="snapshot error")
+        return _RunResult(0)
+
+    monkeypatch.setattr(m, "_run", fake_run)
+
+    rc = m.do_deploy(a)
+    out = capsys.readouterr().out
+    assert rc == 1 and out.startswith("FAIL ")
+    assert "snapshot" in json.loads(out.split(" ", 1)[1])["reason"]
+    assert not any("compose" in c and "up" in c for c in runs)
+
+
+def test_deploy_compose_drift_same_image_takes_no_snapshot(monkeypatch, capsys):
+    a = _deploy_args()
+    monkeypatch.setattr(m, "_read", lambda p: "stale compose")
+    monkeypatch.setattr(m.os.path, "exists", lambda p: True)
+    monkeypatch.setattr(m, "_container_running", lambda n: True)
+    monkeypatch.setattr(m, "_container_image", lambda n: "%s:%s" % (a.image, a.image_tag))
+    monkeypatch.setattr(m, "_atomic_write", lambda p, c, mode: None)
+    monkeypatch.setattr(m.os, "makedirs", lambda p, exist_ok=False: None)
+    runs = []
+    monkeypatch.setattr(m, "_run", lambda *cmd, **kw: runs.append(cmd) or _RunResult(0))
+
+    rc = m.do_deploy(a)
+    assert rc == 0 and capsys.readouterr().out.startswith("CHANGED ")
+    assert not any(c[-2:] == ("meta", "snapshot") for c in runs)
+
+
+def test_deploy_first_start_takes_no_snapshot(monkeypatch, capsys):
+    """No container yet (fresh box) -> nothing to snapshot; deploy proceeds."""
+    a = _deploy_args()
+    monkeypatch.setattr(m, "_read", lambda p: None)
+    monkeypatch.setattr(m.os.path, "exists", lambda p: True)
+    monkeypatch.setattr(m, "_container_running", lambda n: False)
+    monkeypatch.setattr(m, "_container_image", lambda n: None)
+    monkeypatch.setattr(m, "_atomic_write", lambda p, c, mode: None)
+    monkeypatch.setattr(m.os, "makedirs", lambda p, exist_ok=False: None)
+    runs = []
+    monkeypatch.setattr(m, "_run", lambda *cmd, **kw: runs.append(cmd) or _RunResult(0))
+
+    rc = m.do_deploy(a)
+    assert rc == 0 and capsys.readouterr().out.startswith("CHANGED ")
+    assert not any(c[-2:] == ("meta", "snapshot") for c in runs)
 
 
 def test_deploy_missing_garage_toml_fails_on_apply(monkeypatch, capsys):

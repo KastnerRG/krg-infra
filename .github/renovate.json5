@@ -62,6 +62,15 @@
       ],
       datasourceTemplate: "docker",
     },
+    {
+      customType: "regex",
+      description: "e4e-nas spec image pins: `image: NAME` then `image_tag: TAG` below it (comment lines between are allowed). No rule below automerges these: NAS updates are PRs, read against the changelog (ADR 0002).",
+      managerFilePatterns: ["/(^|/)spec/e4e-nas/.+\\.ya?ml$/"],
+      matchStrings: [
+        "image: (?<depName>[^\\s#]+)\\n(?:[ \\t]*#.*\\n)*[ \\t]*image_tag: \"?(?<currentValue>[^\"\\s#]+)\"?",
+      ],
+      datasourceTemplate: "docker",
+    },
   ],
 
   packageRules: [
