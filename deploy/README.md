@@ -149,6 +149,11 @@ tracked in [#181](https://github.com/KastnerRG/krg-infra/issues/181).
   registration token for now; move to a lab-owned bot-account PAT in OpenBao — see #121.
 - `/var/lib/krg-admin/.ssh/id_ed25519` — krg-admin's key to the fleet (already needed
   by `ansible-apply`).
+- `/var/lib/krg-admin/.ssh/id_mldsa44_ed25519` — the post-quantum hybrid deploy key (ADR 0025).
+  Generated on the box by `krg-admin-pq-key.service`; it is never provisioned by hand.
+  `lib.sh`, `reboot-fleet.sh` and cve-scan offer it FIRST to the NixOS hosts, with ed25519
+  as the fallback. fabricant and the NAS get ed25519 only, because their OpenSSH can't
+  parse the hybrid key type.
 - `/var/lib/krg-admin/.ssh/known_hosts` — the fleet's host keys. Host-key checking is
   **strict** by default (NixOS via `StrictHostKeyChecking=yes`, Ansible via
   `ansible.cfg host_key_checking=True`), so this must be provisioned out-of-band. For
@@ -266,7 +271,7 @@ TOFU_TARGETS=openbao TOFU_OPENBAO_TOKEN="<privileged token>" \
 
 ## Tunables (env)
 
-`DEPLOY_ADMIN` (`krg-admin`) · `DEPLOY_SSH_KEY` · `DEPLOY_SSH_ACCEPT_NEW` (`false`) ·
+`DEPLOY_ADMIN` (`krg-admin`) · `DEPLOY_SSH_KEY` · `DEPLOY_SSH_PQ_KEY` · `DEPLOY_SSH_ACCEPT_NEW` (`false`) ·
 `DEPLOY_NIXOS_HOSTS` (empty = the full `ORDER`; the pipeline sets it per phase) ·
 `DEPLOY_VERIFY_AD` (`true`; `false` = skip AD checks for a first bring-up) ·
 `DEPLOY_SYNOLOGY` (`false`) · `OEC_INSTALLER`

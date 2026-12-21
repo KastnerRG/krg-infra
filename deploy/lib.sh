@@ -75,4 +75,12 @@ hostkey="yes"
 # shellcheck disable=SC2034  # sshopts consumed by sourcing scripts, not here
 sshopts=(-o "StrictHostKeyChecking=${hostkey}" -o BatchMode=yes -o ConnectTimeout=15)
 [[ -f "$DEPLOY_SSH_KEY" ]] && sshopts=(-i "$DEPLOY_SSH_KEY" "${sshopts[@]}")
+# Post-quantum hybrid deploy key (ADR 0025). Every host in this map is a NixOS host,
+# and they all authorize krg-admin-pq@krg-deploy, so offer it FIRST: ssh tries the
+# -i keys in order, so this one authenticates and the ed25519 key above is only a
+# fallback. Once krg.adminKeysPqOnly drops ed25519 from the admin accounts, this
+# key is the only one that gets in. Keep DEPLOY_SSH_KEY for Ansible (fabricant
+# and the NAS), whose OpenSSH can't parse the hybrid key type.
+DEPLOY_SSH_PQ_KEY="${DEPLOY_SSH_PQ_KEY:-/var/lib/krg-admin/.ssh/id_mldsa44_ed25519}"
+[[ -f "$DEPLOY_SSH_PQ_KEY" ]] && sshopts=(-i "$DEPLOY_SSH_PQ_KEY" "${sshopts[@]}")
 export NIX_SSHOPTS="${NIX_SSHOPTS:-${sshopts[*]}}"
