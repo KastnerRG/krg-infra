@@ -84,7 +84,7 @@
       matchDatasources: ["docker"],
       matchPackageNames: [
         "ghcr.io/goauthentik/{server,proxy,ldap}",
-        "docker.getoutline.com/outlinewiki/outline",
+        "outlinewiki/outline",
         "fleetdm/fleet",
         "guacamole/guacamole",
         "temporalio/ui",
