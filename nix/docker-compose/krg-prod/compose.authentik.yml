@@ -219,7 +219,9 @@ services:
       - /run/krg/krg-prod/authentik-ldap-outpost-token.env
     ports:
       - "0.0.0.0:6636:6636" # LDAPS — PVE binds here (ldaps, verify off until the CA is trusted)
-      - "0.0.0.0:3389:3389" # LDAP (plain) — kept for debugging; prefer 6636
+      # No plaintext 3389 publish (ADR 0025): binds carry passwords, so LDAP leaves this
+      # host only over TLS. The outpost still listens on 3389 inside the `authentik`
+      # network for debugging from a sibling container.
     restart: unless-stopped
     networks:
       - authentik

@@ -129,6 +129,9 @@ services:
     networks: [interior]
 
   # ── ingestion: Zotero translation-server (URL/DOI → metadata) ────────────────────────
+  # SUPERSEDED: this handoff copy is historical. The app repo now builds translation-server
+  # from upstream (node:lts) at deploy/translation-server.ref on every release; Node 10.7
+  # below is end-of-life. Edit UCSD-E4E/e4e-reference-manager, not this file.
   # 2.0.4 is the newest tag published for amd64.
   translation-server:
     image: zotero/translation-server:2.0.4

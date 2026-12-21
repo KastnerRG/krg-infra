@@ -22,8 +22,8 @@ IN ACCEPT -p tcp -dport 7233 -log nolog
 # Authentik LDAP outpost (PVE login). The "KRG Authentik LDAP" realm on fabricant
 # binds the authentik_ldap container's LDAPS port to authenticate Proxmox logins
 # (ansible pve_ldap → krg-prod.ucsd.edu:6636). Source-restricted to fabricant — only
-# the hypervisor's PVE daemon needs it. The container ALSO publishes plaintext 3389
-# (debug), deliberately left to the DROP below so it stays closed at the perimeter.
+# the hypervisor's PVE daemon needs it. Plaintext 3389 is no longer published at all
+# (ADR 0025); the DROP below would close it at the perimeter anyway.
 # NOTE: this perimeter rule is REQUIRED even though Docker's publish bypasses the
 # in-guest nftables firewall — the Proxmox per-guest firewall (this file) is a
 # separate, default-deny layer in front of the VM. See docs/proxmox-auth.md.

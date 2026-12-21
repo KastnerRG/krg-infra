@@ -34,8 +34,8 @@ PVE and granted **Administrator** on `/`. The local **PAM** realm stays break-gl
   (under the krg-deploy write-back glob — no openbao policy change). No manual
   "View token" step.
 - **nix/docker-compose/krg-prod/compose.authentik.yml** — the `authentik_ldap`
-  outpost container (`ghcr.io/goauthentik/ldap`), publishing **6636 (LDAPS)** /
-  3389, its token rendered from OpenBao via `krg.vaultAgent`
+  outpost container (`ghcr.io/goauthentik/ldap`), publishing **6636 (LDAPS)** only
+  (plaintext 3389 stays inside the docker network), its token rendered from OpenBao via `krg.vaultAgent`
   (`authentik-ldap-outpost-token.env`). Because the token is minted in **phase 3**
   (`outpost_tokens.tf`) — AFTER the **phase 2** krg.vaultAgent render — this one
   render is **non-fail-closed** (`errorOnMissingKey = false`): on a from-scratch
