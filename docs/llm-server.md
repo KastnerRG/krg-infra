@@ -9,6 +9,9 @@ inference and a chat UI.
   `llama-server` per model when a request names it.
 - A model **unloads after 15 idle minutes** (`ttl`), which gives its GPUs back.
   Cold starts take seconds to a minute, because the weights stay in RAM page cache.
+- **Researchers come first.** A model unloads as soon as someone else's job starts
+  on one of its GPUs, and won't load onto a GPU that's in use. See
+  [GPU yielding](#researchers-come-first-gpu-yielding).
 - **Loopback only, no API key.** Anyone logged into waiter can use it. Add a key
   before opening it to more people.
 
@@ -139,8 +142,53 @@ Add an entry to `krg.llm.models` with:
 
 Removing a model doesn't delete its files from `/local/llm`.
 
-### Free GPUs automatically when researchers need them
+## Researchers come first: GPU yielding
 
-This is planned as a follow-up: a daemon that unloads a model as soon as another
-process starts on its GPU. Until then, models free their GPUs only through `ttl`
-or `/unload`.
+The LLM gets out of the way of anyone else using waiter's GPUs
+(`krg.llm.yieldGpus`, on by default):
+
+- **A model unloads within about 2 seconds** of another process starting on one of
+  its GPUs. Requests that model was answering are cut off.
+- **A model won't load onto a GPU that's in use.** The request fails at once with
+  an error from llama-swap ("upstream command exited prematurely"). It works again
+  as soon as the GPU is free; nothing needs resetting.
+- **Only the GPUs a model uses count.** A job on GPU 0 blocks `nano` (GPUs 0–3) but
+  not `glimmer` (GPU 3).
+
+"In use" means a CUDA compute process that isn't part of the `llama-swap` service,
+whoever runs it: a training job, a Jupyter kernel that touched the GPU, a container,
+or someone's own `llama-server`. Display processes don't count. An idle Jupyter
+kernel that still holds a CUDA context does count, and keeps the model off that GPU
+until the kernel exits.
+
+**See who has what** with `llm-gpus` on waiter:
+
+```
+GPU 0: in use by researchers
+  researcher    900 MiB  pid 41234 (a.user.123: python train.py)
+GPU 3: no researchers
+  LLM         22694 MiB  pid 882851 (llm: .../llama-server ...)
+
+glimmer    GPUs 3        loaded
+nano       GPUs 0,1,2,3  blocked (GPU 0 in use)
+```
+
+The daemon logs every GPU it sees taken or freed, and every model it unloads with
+the process that caused it: `journalctl -u llm-gpu-yield`. A refused load is
+logged by llama-swap (`journalctl -u llama-swap`, or the logs on `/ui`).
+
+**The limit of this.** It reacts to a researcher's process; it can't stop it
+starting. A job that starts on a GPU the LLM is using allocates against a nearly
+full GPU and can fail with out-of-memory before the model is unloaded. Run it again
+and the GPU is free. Researchers who default to GPU 0 rarely meet this: only `nano`
+uses GPU 0. If it becomes a problem, the next step is an explicit claim
+(`gpu-claim` before a job starts).
+
+**How it works.** `llm-gpu-yield` ([`llm/gpu-yield.py`](../nix/modules/services/llm/gpu-yield.py))
+asks `nvidia-smi` every 2 seconds which processes hold each GPU. A process is the
+LLM's if it runs in `llama-swap.service`'s cgroup; anything else is a researcher's.
+The same tool wraps each model's command in llama-swap's config (`gate`), and
+refuses to start the model while one of its GPUs is in use. For that, llama-swap
+runs with `ProtectProc=default` instead of nixpkgs' `invisible`, which would hide
+other users' processes. The gate notices if they are hidden and refuses to load
+anything, so the protection can't fail open.
