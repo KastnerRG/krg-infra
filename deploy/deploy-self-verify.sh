@@ -27,7 +27,7 @@ if [[ "$current" != "$target" ]]; then
   echo "FATAL: krg-deploy is running ${current}, not the target ${target}."
   echo "       The scheduled self-update did not take — refusing to deploy the fleet"
   echo "       from a stale control node. Inspect on-box:"
-  echo "         journalctl -u krg-deploy-selfupdate.service"
+  echo "         journalctl -u 'krg-deploy-selfupdate*'"
   echo "         cat /var/lib/krg/selfupdate.status"
   exit 1
 fi
