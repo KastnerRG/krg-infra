@@ -447,6 +447,26 @@ def do_deploy(a):
     if compose_drift:
         _atomic_write(a.compose_path, desired_compose, 0o644)
 
+    # Before changing the image of a RUNNING garage, snapshot its metadata DB
+    # with the old binary. Garage upgrades can be one-way (v2.5.0: "once a node
+    # is upgraded, you must not downgrade it"), and s3-data has no DSM snapshots
+    # (snapshots.yml: "Garage owns its own retention"), so this snapshot is the
+    # only way back from a bad upgrade. It lands in <meta_dir>/snapshots/<time>/;
+    # restore = stop garage, put the snapshot's db in place of the live one
+    # (README "Upgrading the Garage image"). Fail closed: no snapshot, no upgrade.
+    if image_drift and current_image is not None and not not_running:
+        r = _garage(a.container_name, "meta", "snapshot")
+        if r.returncode != 0:
+            return _fail(
+                {
+                    "reason": "garage meta snapshot failed — not changing the image without one",
+                    "stdout": r.stdout,
+                    "stderr": r.stderr,
+                    "payload": payload,
+                }
+            )
+        payload["meta_snapshot"] = (r.stdout or r.stderr).strip()
+
     # docker compose up -d will pull the new image if the tag differs and
     # recreate the container on config / image / mount changes.
     r = _run("docker", "compose", "-f", a.compose_path, "up", "-d")

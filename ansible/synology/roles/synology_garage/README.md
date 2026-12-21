@@ -334,6 +334,33 @@ ansible-playbook playbook.yml --tags=synology_garage --check --diff \
   -e @~/.config/krg/secrets-garage.yml
 ```
 
+## Upgrading the Garage image
+
+Bump `deployment.image_tag` in `spec/e4e-nas/garage.yml` after reading the
+changelog of every version in between (ADR 0002). Some Garage upgrades are
+one-way (v2.5.0: an upgraded node must not be downgraded), and `s3-data` has no
+DSM snapshots (`snapshots.yml`: Garage owns its own retention). So before
+`deploy` changes the image of a running container, it runs
+`garage meta snapshot` with the **old** binary. If the snapshot fails, the role
+fails and the image is not changed.
+
+The snapshot lands in `<meta_dir>/snapshots/<UTC time>/`
+(`/volume2/s3-data/meta/snapshots/…`). To roll back a bad upgrade (LMDB, per
+Garage's "Recovering from failures"):
+
+```bash
+# 1. Pin image_tag back to the old version in the spec (the binary that wrote
+#    the snapshot), and stop garage.
+cd /volume2/s3-data/meta
+mv db.lmdb db.lmdb.bak
+cp -r snapshots/<UTC time> db.lmdb
+# 2. Apply the role (starts the old image), then:
+docker exec garage /garage repair -a --yes tables
+```
+
+Single node: anything written after the snapshot is lost. Snapshots aren't
+pruned automatically; delete old ones by hand once an upgrade has settled.
+
 ## Rotating secrets
 
 There is no "tofu apply rotates it for you" — the value lives in OpenBao, but
