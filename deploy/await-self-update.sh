@@ -175,7 +175,7 @@ fi
 # 2) It re-registers once the switch completes and the runner restarts on new code.
 if ! wait_for online "$ONLINE_TIMEOUT" "switch completed"; then
   echo "FATAL: runner did not come back online — the control node may be wedged mid-switch."
-  echo "       Recover out-of-band (Proxmox console; journalctl -u krg-deploy-selfupdate.service)."
+  echo "       Recover out-of-band (Proxmox console; journalctl -u 'krg-deploy-selfupdate*')."
   exit 1
 fi
 echo "OK: krg-deploy is back online — the deploy can resume."

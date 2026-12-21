@@ -60,6 +60,24 @@ if [[ "$target" == "$current" ]]; then
 fi
 
 echo "::group::trigger detached control-node self-update"
+# Pin the switch to THIS checkout's commit — the one `target` was just built from —
+# via the template instance krg-deploy-selfupdate@<sha>.service. The unpinned unit
+# switches to main HEAD, so a merge landing mid-deploy made it build a different
+# commit than the one built and tested here (two red deploys, 2026-12-20).
+rev="$(git -C "$REPO_ROOT" rev-parse HEAD)"
+if [[ ! "$rev" =~ ^[0-9a-f]{40}$ ]]; then
+  echo "FATAL: could not resolve the checkout's commit (got '${rev}')."
+  exit 1
+fi
+if "$SYSTEMCTL" cat "krg-deploy-selfupdate@${rev}.service" >/dev/null 2>&1; then
+  SELFUPDATE_UNIT="krg-deploy-selfupdate@${rev}.service"
+else
+  # Bootstrap: the template isn't on krg-deploy yet (this deploy is the one that
+  # introduces it). Fall back to the unpinned unit, as before; the next deploy pins.
+  echo "NOTE: pinned self-update template not on krg-deploy yet — using the unpinned"
+  echo "      ${SELFUPDATE_UNIT} for this bootstrap deploy (main HEAD, not ${rev})."
+fi
+echo "self-update unit: ${SELFUPDATE_UNIT}"
 # The switch unit must already be present (it's declarative — bootstrapped onto
 # krg-deploy by a prior autoUpgrade / manual switch). Fail with a clear message
 # rather than an opaque "Unit not found" if this is the pre-bootstrap window.

@@ -3,7 +3,51 @@
   lib,
   config,
   ...
-}: {
+}: let
+  # ── Control-node self-update switch body (shared by both units below) ───────
+  # `flakeRef` is a shell expression for the flake to switch to. Stop the runner
+  # for the whole switch, so the watcher sees a clean offline→online transition,
+  # then switch, record the status for deploy/deploy-self-verify.sh, and bring
+  # the runner back. This only switches; it never reboots.
+  selfupdateBody = flakeRef: ''
+    STATUS=/var/lib/krg/selfupdate.status
+    RUNNER=github-runner-krg-deploy.service
+    install -d -m 0755 /var/lib/krg
+    printf 'running\n' >"$STATUS"
+    # Offline for the whole switch so the watcher observes a clean offline→online
+    # (a no-op / runner-unit-unchanged switch would otherwise never restart it).
+    systemctl stop "$RUNNER" || true
+    if nixos-rebuild switch --flake "${flakeRef}#krg-deploy" --refresh; then
+      printf 'ok %s\n' "$(readlink -f /run/current-system)" >"$STATUS"
+      rc=0
+    else
+      printf 'failed switch\n' >"$STATUS"
+      rc=1
+    fi
+    # Bring the runner back on the new code (idempotent if the switch already did).
+    systemctl start "$RUNNER" || true
+    exit "$rc"
+  '';
+  # The fleet flake URL with a commit spliced in. "github:O/R?dir=nix" plus a
+  # SHA gives "github:O/R/<sha>?dir=nix". The assertion below holds flakeUrl to
+  # that shape, so the splice can't produce a wrong ref without failing the build.
+  flakeParts = lib.splitString "?" config.krg.base.flakeUrl;
+  pinnedFlake = rev: "${lib.head flakeParts}/${rev}?${lib.concatStringsSep "?" (lib.tail flakeParts)}";
+  selfupdateCommon = {
+    # Do NOT let a `switch` that changes this very unit stop/restart the in-flight
+    # self-update — that would kill the switch mid-run.
+    restartIfChanged = false;
+    stopIfChanged = false;
+    path = [pkgs.nixos-rebuild pkgs.systemd pkgs.coreutils pkgs.git pkgs.openssh config.nix.package];
+    serviceConfig = {
+      Type = "oneshot";
+      # Give the triggering deploy job time to finish + report success before we take
+      # the runner offline. The rest of the deploy is gated on the external watcher,
+      # not this delay, so a generous value is free.
+      ExecStartPre = "${pkgs.coreutils}/bin/sleep 45";
+    };
+  };
+in {
   # Incident C2 block: validated with nft --check on waiter.
   krg.malwareEgress.enable = true;
 
@@ -372,59 +416,67 @@
   # the github-runner that runs it is a hardened sandbox (NoNewPrivileges +
   # ProtectSystem=strict), so it can neither escalate (sudo) nor run a system switch
   # in its own mount namespace. Instead the runner (as krg-admin) asks PID 1 to run
-  # THIS root, host-context oneshot via `systemctl start --no-block` — authorized by
-  # the polkit rule below, NO sudo, and with the runner's own hardening left intact.
+  # a root, host-context oneshot via `systemctl start --no-block`. The polkit rule
+  # below authorizes that start (no sudo), and the runner keeps its own hardening.
   #
-  # The service: delays briefly (so the triggering deploy job finishes and reports),
-  # stops the runner for the whole switch (a clean offline→online the external watcher
-  # deploy/await-self-update.sh keys on), switches to the flake's krg-deploy config
-  # (SAME source as the nightly system.autoUpgrade — github main, pinned lock), brings
-  # the runner back on the new code, and records status for deploy/deploy-self-verify.sh.
+  # PINNED TO THE DEPLOY'S COMMIT: the push path starts the TEMPLATE instance
+  # krg-deploy-selfupdate@<40-hex commit>.service. Its switch therefore builds
+  # exactly the commit the deploy job built and recorded as `target`, not
+  # whatever main is when the 45 s delay ends. The unpinned unit built main HEAD,
+  # so a merge landing mid-deploy moved the switch onto a newer commit than the job
+  # had tested. That took Deploy fleet red twice on 2026-12-20: the switch died in
+  # systemd-run, and even a successful switch would have failed
+  # deploy-self-verify's target check.
+  #
+  # The unpinned krg-deploy-selfupdate.service remains only as the bootstrap
+  # fallback. deploy-self-update.sh uses it when the template is not on the box
+  # yet, i.e. for the one deploy that introduces the template. Remove it once
+  # that deploy has landed.
+  #
   # Switch-only — never reboots the control node.
-  #
-  # BOOTSTRAP: this unit + polkit rule must already be ON krg-deploy before the push
-  # path can trigger it — land it via one nightly autoUpgrade or a manual
-  # `nixos-rebuild switch` first (deploy-self-update.sh fails with a clear message
-  # until then).
-  systemd.services.krg-deploy-selfupdate = {
-    description = "krg-deploy control-node self-update (detached switch)";
-    # Do NOT let a `switch` that changes this very unit stop/restart the in-flight
-    # self-update — that would kill the switch mid-run.
-    restartIfChanged = false;
-    stopIfChanged = false;
-    path = [pkgs.nixos-rebuild pkgs.systemd pkgs.coreutils pkgs.git pkgs.openssh config.nix.package];
-    serviceConfig = {
-      Type = "oneshot";
-      # Give the triggering deploy job time to finish + report success before we take
-      # the runner offline. The rest of the deploy is gated on the external watcher,
-      # not this delay, so a generous value is free.
-      ExecStartPre = "${pkgs.coreutils}/bin/sleep 45";
+  systemd.services."krg-deploy-selfupdate@" =
+    selfupdateCommon
+    // {
+      description = "krg-deploy control-node self-update to commit %i (detached switch)";
+      scriptArgs = "%i";
+      script = ''
+        set -uo pipefail
+        REV="$1"
+        # The instance is the only input the unprivileged runner controls. Accept
+        # nothing but a full commit SHA, which polkit also enforces, so it can
+        # only name a commit of the fleet repo, never an arbitrary flake ref.
+        if ! [[ "$REV" =~ ^[0-9a-f]{40}$ ]]; then
+          echo "refusing: instance '$REV' is not a full 40-hex commit SHA" >&2
+          install -d -m 0755 /var/lib/krg
+          printf 'failed bad-instance\n' >/var/lib/krg/selfupdate.status
+          exit 1
+        fi
+        ${selfupdateBody (pinnedFlake "$REV")}
+      '';
     };
-    script = ''
-      set -uo pipefail
-      STATUS=/var/lib/krg/selfupdate.status
-      RUNNER=github-runner-krg-deploy.service
-      install -d -m 0755 /var/lib/krg
-      printf 'running\n' >"$STATUS"
-      # Offline for the whole switch so the watcher observes a clean offline→online
-      # (a no-op / runner-unit-unchanged switch would otherwise never restart it).
-      systemctl stop "$RUNNER" || true
-      if nixos-rebuild switch --flake ${config.krg.base.flakeUrl}#krg-deploy --refresh; then
-        printf 'ok %s\n' "$(readlink -f /run/current-system)" >"$STATUS"
-        rc=0
-      else
-        printf 'failed switch\n' >"$STATUS"
-        rc=1
-      fi
-      # Bring the runner back on the new code (idempotent if the switch already did).
-      systemctl start "$RUNNER" || true
-      exit "$rc"
-    '';
-  };
 
-  # Authorize the runner user (krg-admin) to start ONLY that one unit — no sudo, so
-  # the runner keeps its NoNewPrivileges/ProtectSystem sandbox. Scoped to the single
-  # unit + user; everything else still requires root.
+  # Bootstrap fallback (unpinned main HEAD), see above. Same switch body.
+  systemd.services.krg-deploy-selfupdate =
+    selfupdateCommon
+    // {
+      description = "krg-deploy control-node self-update (detached switch, unpinned bootstrap fallback)";
+      script = ''
+        set -uo pipefail
+        ${selfupdateBody config.krg.base.flakeUrl}
+      '';
+    };
+
+  assertions = [
+    {
+      assertion = lib.hasPrefix "github:" config.krg.base.flakeUrl && lib.length flakeParts == 2;
+      message = "krg-deploy self-update pins a commit by splicing it into krg.base.flakeUrl, which must look like github:<owner>/<repo>?<params> (got ${config.krg.base.flakeUrl}).";
+    }
+  ];
+
+  # Authorize the runner user (krg-admin) to start ONLY the self-update units — no
+  # sudo, so the runner keeps its NoNewPrivileges/ProtectSystem sandbox. Template
+  # instances must be a full 40-hex commit (the unit re-checks). Everything else
+  # still requires root.
   #
   # polkit MUST be enabled for the rule below to take effect: without a running
   # polkitd, systemd denies a non-root `systemctl start` of a system unit outright
@@ -434,9 +486,12 @@
   security.polkit.extraConfig = ''
     polkit.addRule(function(action, subject) {
       if (action.id == "org.freedesktop.systemd1.manage-units" &&
-          action.lookup("unit") == "krg-deploy-selfupdate.service" &&
           subject.user == "krg-admin") {
-        return polkit.Result.YES;
+        var unit = action.lookup("unit");
+        if (unit == "krg-deploy-selfupdate.service" ||
+            /^krg-deploy-selfupdate@[0-9a-f]{40}\.service$/.test(unit)) {
+          return polkit.Result.YES;
+        }
       }
     });
   '';
