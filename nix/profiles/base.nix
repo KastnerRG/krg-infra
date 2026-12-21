@@ -13,6 +13,9 @@ with lib; let
   # Shared trusted-network data — single source of truth, also consumed by the
   # Ansible layer (cluster.fw IPSets + group_vars). Edit nix/networks/trusted.json.
   trusted = builtins.fromJSON (builtins.readFile ../networks/trusted.json);
+  # Shared crypto policy (ADR 0025) — single source of truth for negotiated
+  # algorithms, also consumed by ansible ssh_hardening. Edit nix/crypto/policy.json.
+  crypto = builtins.fromJSON (builtins.readFile ../crypto/policy.json);
 in {
   imports = [
     ../modules/security/oec-qualys-trellix.nix
@@ -123,6 +126,14 @@ in {
         X11Forwarding = false;
         # Restrict pubkey auth to ed25519 only (rejects ssh-rsa/rsa-sha2-*).
         PubkeyAcceptedAlgorithms = "ssh-ed25519,ssh-ed25519-cert-v01@openssh.com,sk-ssh-ed25519@openssh.com,sk-ssh-ed25519-cert-v01@openssh.com";
+        # Post-quantum hybrid key exchange ONLY (ADR 0025): replaces the NixOS
+        # default list, which still falls back to classical curve25519 / DH-GEX.
+        # Reconciled before enabling: a fleet-wide sshd journal sweep
+        # (WarnWeakCrypto's "not using a post-quantum key exchange" lines joined
+        # to "Accepted publickey") found zero non-PQ logins on every service
+        # host, and exactly two known users on waiter (owner-accepted breakage).
+        # A refused client sees "no matching key exchange method found".
+        KexAlgorithms = crypto.ssh.kexAlgorithms;
       };
     };
 

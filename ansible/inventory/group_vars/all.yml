@@ -43,3 +43,10 @@ crowdsec_enabled: true
 krg_trusted_file: "{{ (inventory_dir | dirname) | dirname }}/nix/networks/trusted.json"
 krg_trusted: "{{ lookup('file', krg_trusted_file) | from_json }}"
 krg_monitoring_host: "{{ krg_trusted.monitoring_host }}"
+
+# Fleet crypto policy — SHARED source of truth at nix/crypto/policy.json (ADR 0025;
+# also read by nix/profiles/base.nix). Edit there, not here. Always loaded;
+# ssh_hardening renders the KEX list only where ssh_pq_kex_only is true.
+krg_crypto_file: "{{ (inventory_dir | dirname) | dirname }}/nix/crypto/policy.json"
+krg_crypto: "{{ lookup('file', krg_crypto_file) | from_json }}"
+ssh_kex_algorithms: "{{ krg_crypto.ssh.kexAlgorithms }}"

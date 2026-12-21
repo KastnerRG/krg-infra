@@ -14,3 +14,12 @@ ssh_deploy_key_marker: "krg-admin@krg-deploy"
 ssh_restrict_algorithms: false
 # ed25519-only set, matching the NixOS guest policy (nix/profiles/base.nix).
 ssh_pubkey_algorithms: "ssh-ed25519,ssh-ed25519-cert-v01@openssh.com,sk-ssh-ed25519@openssh.com,sk-ssh-ed25519-cert-v01@openssh.com"
+# Post-quantum hybrid KEX only (ADR 0025). OFF by default: unlike the NixOS fleet,
+# the Debian/PVE hosts were NOT reconciled — Debian 13's OpenSSH 10.0 predates
+# WarnWeakCrypto (10.1), so its journal cannot show which clients negotiate a
+# classical KEX, and PVE may SSH node-to-node with its own tooling. Opt in per host
+# (host_vars/<host>.yml: ssh_pq_kex_only: true) once its clients are known PQ-capable
+# (OpenSSH >= 8.5 offers sntrup761x25519-sha512@openssh.com). The list itself comes
+# from the shared nix/crypto/policy.json (group_vars/all.yml → ssh_kex_algorithms).
+ssh_pq_kex_only: false
+ssh_kex_algorithms: []
