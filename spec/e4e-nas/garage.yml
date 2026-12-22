@@ -23,7 +23,7 @@ deployment:
   # no config changes needed. Our cluster is fresh (no buckets/keys/data),
   # so worst case is re-running `layout assign + apply` (the role does it
   # idempotently). Pinned per ADR 0002 — bump deliberately + verify changelog.
-  image_tag: v2.3.0
+  image_tag: v2.6.0
   container_name: garage
   network_mode: host                      # single-node — host is simplest; revisit if a 2nd node lands
   # On-disk paths are explicit (no volume guessing). The terraform-tracked
