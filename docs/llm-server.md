@@ -66,8 +66,11 @@ You can also pass it in `chat_template_kwargs`. The levels are `low`, `medium`,
 
 ### Context and output length
 
-Each model has two request slots, so two requests can run at once. The slots share
-one pool of context, so a single request can use all of it:
+Each model has two request slots, so two requests can run at once. Up to 64 requests
+per model may be open at a time. The ones without a slot wait in line, with no
+timeout, and start in order as slots free up. Only the 65th is refused, with
+`429 Too Many Requests`. The slots share one pool of context, so a single request
+can use all of it:
 
 | Model | Context pool | Trained on | Speed (measured 2026-12-20) |
 |---|---|---|---|
