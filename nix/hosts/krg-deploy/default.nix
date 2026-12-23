@@ -39,6 +39,22 @@
     restartIfChanged = false;
     stopIfChanged = false;
     path = [pkgs.nixos-rebuild pkgs.systemd pkgs.coreutils pkgs.git pkgs.openssh config.nix.package];
+    # Run switch-to-configuration directly in this unit, not via nixos-rebuild's
+    # `systemd-run --wait --verbose --output=cat` wrapper (the default since
+    # systemd 261). That wrapper keeps the switch alive if the caller dies (an SSH
+    # drop). This unit is already a detached root oneshot that a switch never
+    # stops or restarts (see above), so the wrapper adds nothing here.
+    #
+    # It also races itself. systemd-run connects to PID 1 and starts a 90 s bus
+    # auth deadline, then (for --verbose) forks `journalctl --follow` and blocks
+    # until it is ready, and only then sends StartTransientUnit. If journalctl
+    # takes over 90 s, the deadline expires, sd-bus treats the ETIMEDOUT as a
+    # disconnect, and the call fails with "Transport endpoint is not connected".
+    # On krg-deploy (1 GB journal on a contended VM disk, cache cold after the
+    # build) that happened 4 times in 13 runs, 2026-12-16..21: every failure came
+    # 127-150 s after "building the system configuration...", every success
+    # within 67 s. Each one took Deploy fleet red until a manual full re-run.
+    environment.NIXOS_REBUILD_NO_SYSTEMD_RUN = "1";
     serviceConfig = {
       Type = "oneshot";
       # Give the triggering deploy job time to finish + report success before we take
@@ -427,9 +443,10 @@ in {
   # exactly the commit the deploy job built and recorded as `target`, not
   # whatever main is when the 45 s delay ends. The unpinned unit built main HEAD,
   # so a merge landing mid-deploy moved the switch onto a newer commit than the job
-  # had tested. That took Deploy fleet red twice on 2026-12-20: the switch died in
-  # systemd-run, and even a successful switch would have failed
-  # deploy-self-verify's target check.
+  # had tested, and the switch then failed deploy-self-verify's target check.
+  # (The two red deploys on 2026-12-20 also died in systemd-run. That failure
+  # turned out to be unrelated to the commit: it recurred on 2026-12-21 with main
+  # unchanged. NIXOS_REBUILD_NO_SYSTEMD_RUN in selfupdateCommon fixes it.)
   #
   # The unpinned krg-deploy-selfupdate.service remains only as the bootstrap
   # fallback. deploy-self-update.sh uses it when the template is not on the box
