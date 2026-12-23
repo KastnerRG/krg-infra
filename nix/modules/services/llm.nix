@@ -262,6 +262,21 @@ with lib; let
         default = 2;
         description = "Concurrent request slots.";
       };
+      concurrencyLimit = mkOption {
+        type = types.ints.positive;
+        # llama-swap's default is 10 per model, and it answers the 11th request
+        # with an immediate 429 instead of queueing it. A few coding-agent sessions
+        # with subagents passed 10 against nano's 2 slots, and a subagent died
+        # on the 429 (waiter, 2026-12-22).
+        default = 64;
+        description = ''
+          Requests llama-swap lets through to the model at once. llama-server runs
+          `parallel` of them and queues the rest in order, so above `parallel` this
+          sets how many may wait, not how many run. Past it llama-swap answers 429
+          at once, which some clients do not retry. A waiting request has no
+          timeout: it waits until a slot frees up or the client gives up.
+        '';
+      };
       cacheRam = mkOption {
         type = types.ints.unsigned;
         # llama.cpp's default is 8192, smaller than one long session's state (a
@@ -454,7 +469,7 @@ in {
               "CUDA_DEVICE_ORDER=PCI_BUS_ID"
               "CUDA_VISIBLE_DEVICES=${concatMapStringsSep "," toString m.gpus}"
             ];
-            inherit (m) ttl aliases;
+            inherit (m) ttl aliases concurrencyLimit;
           })
           enabledModels;
       };
