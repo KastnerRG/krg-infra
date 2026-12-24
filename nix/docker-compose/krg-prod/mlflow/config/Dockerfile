@@ -8,7 +8,7 @@
 
 # Held on 3.12 (renovate.json5): mlflow requires pandas<3, which ships no wheel for
 # 3.15, so pip falls back to a source build the slim image can't compile.
-FROM python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016
+FROM python:3.12-slim@sha256:df5f432ededef71dda688441d1e57f631b2427541ac6cce5cf65da41745d3f76
 
 # Pinned for reproducibility. mlflow-oidc-auth 7.x requires mlflow>=3.10,<4 and
 # Python>=3.10. Bump all three together (the plugin tracks the mlflow major).
