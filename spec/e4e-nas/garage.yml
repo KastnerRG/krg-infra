@@ -108,7 +108,7 @@ cluster:
 # "redeploy + re-apply" — cheap.
 ui:
   image: noooste/garage-ui
-  image_tag: "v0.8.0"                     # tags are v-prefixed on Docker Hub; v2.x admin API required (latest as of 2026-06; bump per ADR 0002 w/ changelog)
+  image_tag: "v0.15.1"                     # tags are v-prefixed on Docker Hub; v2.x admin API required (latest as of 2026-06; bump per ADR 0002 w/ changelog)
   container_name: garage-ui
   # Same /volume1 → /volume2 repoint as deployment.* above (2026-07-29) — the
   # terraform-tracked FileStation folder is `/docker/garage-ui`, which now
