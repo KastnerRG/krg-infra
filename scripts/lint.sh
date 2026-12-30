@@ -28,7 +28,11 @@ run() {
 }
 
 # --- Nix -------------------------------------------------------------------
-run "alejandra (Nix format)" bash -c 'cd nix && nix run nixpkgs#alejandra -- --check .'
+# alejandra from the flake's LOCKED nixpkgs (--inputs-from .), so this proxy uses
+# the same version as the real gate (nix flake check's treefmt). The registry's
+# latest nixpkgs moved to alejandra 6.1.0, whose style flagged 32 files the pinned
+# 4.1.0 accepts (2026-12-30).
+run "alejandra (Nix format)" bash -c 'cd nix && nix run --inputs-from . nixpkgs#alejandra -- --check .'
 run "statix (Nix anti-patterns)" bash -c 'cd nix && nix run nixpkgs#statix -- check .'
 run "deadnix (dead Nix code)" \
   nix run nixpkgs#deadnix -- --fail --no-lambda-arg --no-lambda-pattern-names nix/
