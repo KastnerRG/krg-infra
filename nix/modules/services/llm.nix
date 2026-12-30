@@ -183,9 +183,14 @@ with lib; let
       "--cache-disk-max-size"
       (toString diskCache.maxSize)
     ]
+    # Every layer on the GPUs, unless the model asks llama.cpp to place it
+    # (fitToGpus): an explicit --n-gpu-layers turns llama.cpp's --fit off.
+    ++ (
+      if m.fitToGpus
+      then ["--fit" "on"]
+      else ["--n-gpu-layers" "999"]
+    )
     ++ [
-      "--n-gpu-layers"
-      "999"
       "--flash-attn"
       "on"
       "--jinja"
@@ -230,6 +235,18 @@ with lib; let
         type = types.listOf fileType;
         default = [];
         description = "Further files the model needs beside `model`, downloaded and verified the same way: the other shards of a split GGUF. llama.cpp finds those by name next to the first shard, so give them the same directory.";
+      };
+      fitToGpus = mkOption {
+        type = types.bool;
+        default = false;
+        description = ''
+          For a model too big for its GPUs with the KV cache: instead of every
+          layer on the GPUs, let llama.cpp (`--fit`) place them at load time, from
+          the GPUs' free memory, leaving 1 GiB free on each. It fills the GPUs
+          and keeps the MoE experts that do not fit in host RAM, which is slower
+          for those layers. A bigger contextSize leaves room for fewer experts on
+          the GPUs, so it costs speed: measure both before changing either.
+        '';
       };
       draft = mkOption {
         type = types.nullOr fileType;
