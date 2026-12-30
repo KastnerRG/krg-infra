@@ -212,6 +212,21 @@
     defaults.monitored = "-a -o on -s (S/../.././02|L/../../6/03)"; # short daily 02:00, long weekly Sat 03:00
   };
 
+  # NVMe autonomous power-state transitions (APST) OFF. On 2026-12-26 one of the four
+  # Crucial T700s (serial 2422E8B62604) stopped answering on PCIe, which degraded
+  # nvmepool and suspended scratchpool; only a full power cycle brought it back.
+  # APST is the leading suspect, NOT proven (the kernel log from the event had rotated
+  # out). For: Prometheus has the drive at ~51 °C and ~0.3% busy just before it died,
+  # its SMART data and error log are clean, and APST was sending it to PS4 after 100 ms
+  # idle. If a drive drops again with this set, APST was not the cause.
+  #
+  # GOTCHA: use 0, not a "small" limit such as 5000. The kernel compares this value with
+  # a state's EXIT latency alone (nvme_configure_apst), which is 3000 µs for the T700's
+  # PS3 and PS4, so any limit >= 3000 still allows both. Cost of 0: idle drives stay in
+  # an operational state and draw more power. Read when the driver loads, so it applies
+  # from the next reboot.
+  boot.kernelParams = ["nvme_core.default_ps_max_latency_us=0"];
+
   # FPGA/EDA toolchain (Vivado/Vitis/Questa/Verilator) stays OFF pending sign-off from
   # the other researchers. FPGA is opt-in in the compute profile now, so this is
   # explicit/deliberate — waiter IS the FPGA box, so flip to true once confirmed.
