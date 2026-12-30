@@ -210,6 +210,24 @@ flowchart TB
   wn -->|"nightly auto-upgrade (flake) + builds"| ext
 ```
 
+### Out-of-band management (BMC)
+
+waiter's BMC is at **`172.19.161.11`** on the management network. The address is set
+by `krg.ipmiLan` in [`hosts/waiter/default.nix`](../nix/hosts/waiter/default.nix),
+which enforces it in-band. `fabricant` and waiter can reach it; `krg-prod` and the
+public network can't (checked 2026-12-30).
+
+If waiter is hung, run this from `fabricant` (`-a` prompts for the BMC password):
+
+```bash
+ipmitool -I lanplus -H 172.19.161.11 -U <bmc-user> -a chassis power status
+ipmitool -I lanplus -H 172.19.161.11 -U <bmc-user> -a chassis power cycle
+```
+
+**If an NVMe drive has dropped off the bus, use `power cycle`, not `power reset`.** A
+reset keeps the drives powered, so a hung drive controller stays hung. On 2026-12-30 a
+reset did not bring the missing drive back and a power cycle did.
+
 ### Inbound rules
 
 | port | service | exposure | source |
