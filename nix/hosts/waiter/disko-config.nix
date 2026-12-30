@@ -27,17 +27,18 @@
 #   * scratchpool (ONE pool) — the new /scratch home:
 #       - DATA  = 2× HDD whole-disk, STRIPED (~29 TiB, double the old mirror).
 #                 No redundancy: scratch is regenerable; a disk loss = regenerate.
-#       - SPECIAL = 4× NVMe `special` partitions, striped — metadata-only vdev, so
-#                 listings/`find` over 29 TiB stay NVMe-fast. Striped (not mirrored)
-#                 per the approved proposal: matches the data vdev's no-redundancy
-#                 (so `zpool create` needs no -f) and is the same regenerable bet.
-#                 NB: losing the special vdev loses the pool — accepted (regenerable).
+#       - SPECIAL = 8× 128G NVMe partitions (`special` + `special-b` on each drive) as
+#                 four 2-way mirrors across drive pairs — metadata-only vdev, so
+#                 listings/`find` over 29 TiB stay NVMe-fast. Mirrored because one NVMe
+#                 dropping off the bus (2026-12-26) took /scratch down for four days:
+#                 any one drive can now go and the pool stays up, DEGRADED.
+#                 Live conversion runbook + status: docs/scratch-special-mirror.md.
 #       - CACHE = 4× NVMe `cache` partitions, striped — L2ARC. Hot reads are served
 #                 from RAM (ARC) then NVMe (L2ARC); cold data falls off the cache on
 #                 its own. Losing an L2ARC device is harmless (it's only a cache).
 #
-# So the NVMe is split per disk into: ESP | os(nvmepool) | special(scratchpool) |
-# cache(scratchpool) | slack. Reads of the active working set are NVMe-fast via
+# So the NVMe is split per disk into: ESP | os(nvmepool) | special +
+# special-b + cache(scratchpool) | slack. Reads of the active working set are NVMe-fast via
 # ARC/L2ARC; bytes live on the striped HDD; metadata is always on NVMe. When the
 # 29 TiB fills (future), modules/scratch.nix's overflow job demotes the coldest
 # files to fabricant NFS and leaves a symlink — automatic, recoverable, no FUSE.
@@ -65,10 +66,10 @@
   espSize = "2G";
 
   # NVMe partition budget per 4 TB Crucial T700 (~3.638 TiB usable). The remainder
-  # after ESP+os+special+cache (~0.7 TiB) is left UNPARTITIONED as SSD
+  # after ESP+os+2×special+cache (~0.65 TiB) is left UNPARTITIONED as SSD
   # overprovisioning (sustained-write endurance on the L2ARC churn).
   osSize = "1400G"; # -> nvmepool raidz1 (usable ≈ 3 × 1400G ≈ 4.1 TiB): OS+/tools+/local
-  specialSize = "128G"; # -> scratchpool special (striped 4× = 512 GiB metadata space)
+  specialSize = "128G"; # -> scratchpool special (8× as four 2-way mirrors = 512 GiB metadata space)
   cacheSize = "1400G"; # -> scratchpool L2ARC (striped 4× ≈ 5.5 TiB hot-read cache)
 
   # Topology members are referenced by the GPT partition label (set explicitly per
@@ -131,6 +132,14 @@ in {
                 pool = "scratchpool";
               };
             };
+            special-b = {
+              size = specialSize;
+              label = "nvme0-special-b";
+              content = {
+                type = "zfs";
+                pool = "scratchpool";
+              };
+            };
             cache = {
               size = cacheSize;
               label = "nvme0-cache";
@@ -170,6 +179,14 @@ in {
             special = {
               size = specialSize;
               label = "nvme1-special";
+              content = {
+                type = "zfs";
+                pool = "scratchpool";
+              };
+            };
+            special-b = {
+              size = specialSize;
+              label = "nvme1-special-b";
               content = {
                 type = "zfs";
                 pool = "scratchpool";
@@ -219,6 +236,14 @@ in {
                 pool = "scratchpool";
               };
             };
+            special-b = {
+              size = specialSize;
+              label = "nvme2-special-b";
+              content = {
+                type = "zfs";
+                pool = "scratchpool";
+              };
+            };
             cache = {
               size = cacheSize;
               label = "nvme2-cache";
@@ -258,6 +283,14 @@ in {
             special = {
               size = specialSize;
               label = "nvme3-special";
+              content = {
+                type = "zfs";
+                pool = "scratchpool";
+              };
+            };
+            special-b = {
+              size = specialSize;
+              label = "nvme3-special-b";
               content = {
                 type = "zfs";
                 pool = "scratchpool";
@@ -414,16 +447,16 @@ in {
       };
 
       # ===================== scratchpool (HDD data + NVMe special/cache) ======
-      # The new /scratch home. ONE pool spanning the striped HDD (data), the striped
-      # NVMe `special` partitions (metadata-only vdev), and the striped NVMe `cache`
+      # The new /scratch home. ONE pool spanning the striped HDD (data), the
+      # mirrored NVMe `special` partitions (metadata-only vdev), and the striped NVMe `cache`
       # partitions (L2ARC). The vdev ROLES are assigned by mode.topology — content.pool
       # only says "this partition belongs to scratchpool"; without the topology disko
       # would make every member a data vdev (wrong — the NVMe must be special/cache).
       #
-      # GOTCHA — NO redundancy anywhere in this pool (data striped, special striped,
-      # cache always non-redundant). A single HDD or `special`-NVMe failure loses the
-      # whole pool. Accepted: scratch is REGENERABLE (see docs/scratch-greenfield.md),
-      # this doubles capacity vs a mirror, and smartd (compute profile) warns early.
+      # GOTCHA — the DATA vdev has NO redundancy (striped HDDs); only the metadata is
+      # mirrored. A single HDD failure still loses the whole pool. Accepted: scratch is
+      # REGENERABLE (see docs/scratch-greenfield.md), this doubles capacity vs a mirror,
+      # and smartd (compute profile) warns early.
       scratchpool = {
         type = "zpool";
         mode = {
@@ -435,13 +468,27 @@ in {
               {members = [(byPartlabel "hdd0")];}
               {members = [(byPartlabel "hdd1")];}
             ];
-            # SPECIAL: metadata-only vdev, 4× NVMe striped. Keeps directory listings /
-            # find fast over 29 TiB. Striped matches the data vdev's no-redundancy.
+            # SPECIAL: metadata-only vdev, four 2-way mirrors across drive pairs (0↔1, 2↔3).
+            # Keeps directory listings / find fast over 29 TiB. Any one NVMe can drop out and
+            # the pool stays up. `special` + `special-b` of one drive are NEVER in the same
+            # mirror — pairing them would put both copies on one device.
             special = [
-              {members = [(byPartlabel "nvme0-special")];}
-              {members = [(byPartlabel "nvme1-special")];}
-              {members = [(byPartlabel "nvme2-special")];}
-              {members = [(byPartlabel "nvme3-special")];}
+              {
+                mode = "mirror";
+                members = [(byPartlabel "nvme0-special") (byPartlabel "nvme1-special-b")];
+              }
+              {
+                mode = "mirror";
+                members = [(byPartlabel "nvme1-special") (byPartlabel "nvme0-special-b")];
+              }
+              {
+                mode = "mirror";
+                members = [(byPartlabel "nvme2-special") (byPartlabel "nvme3-special-b")];
+              }
+              {
+                mode = "mirror";
+                members = [(byPartlabel "nvme3-special") (byPartlabel "nvme2-special-b")];
+              }
             ];
             # CACHE (L2ARC): hot-read cache, 4× NVMe striped. Losing it is harmless.
             cache = [

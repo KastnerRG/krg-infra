@@ -1,6 +1,6 @@
-# Proposal: mirror scratchpool's metadata vdev
+# Mirror scratchpool's metadata vdev
 
-**Status:** Proposed, nothing executed · **Date:** 2026-12-30 · **Host:** waiter
+**Status:** Approved 2026-12-30; layout in git, live conversion not done yet · **Date:** 2026-12-30 · **Host:** waiter
 
 ## Problem
 
@@ -54,32 +54,71 @@ same shape:
   the pool imports DEGRADED, every file's checksum matches, and writes work.
 - Drive returned: the pool goes back to ONLINE and a scrub finds no data errors.
 
-The test doesn't cover partitioning a live disk, or how long attaching takes at this size.
+A second VM test ran steps 2 to 4 below on GPT disks laid out like waiter's, with both pools
+imported and the ESPs mounted: the existing partition entries were unchanged, the new
+partition appeared without a reboot, and both pools were healthy with matching checksums
+after the attaches, a detach and re-attach, and a reboot.
+
+Neither test shows how long attaching takes at this size.
 
 ## Steps
 
-**Before starting:** `scratchpool` has finished a scrub with no unresolved errors, no
-`scratch-overflow` run is active, and `who` and `llm-gpus` show nothing that would
-suffer from the extra disk load.
+**Before starting:** `scratchpool` has finished a scrub with no unresolved errors, and `who`
+and `llm-gpus` show nothing that would suffer from the extra disk load. Preferably no
+`scratch-overflow` run is active: attaching works alongside one, but slower. Run everything
+as root on waiter, one block at a time.
 
-1. **Describe the layout in git.** In `nix/hosts/waiter/disko-config.nix`, add a 128G
-   `special-b` partition to each NVMe, labelled `nvmeN-special-b`, and change
-   `topology.special` to four `mode = "mirror"` entries. disko does not run on deploy,
-   so merging this changes nothing on the live disks.
-2. **Create the partitions.** On each drive, add one 128 GiB partition in the free space
-   at the end, with the matching label. Address drives by `/dev/disk/by-id`, back up
-   each partition table first, and compare the existing four entries before and after.
-3. **Attach one mirror at a time**, checking `zpool status` after each:
+1. **Describe the layout in git** (done with this file's status change). disko does not
+   run on deploy, so merging it changes nothing on the live disks.
+2. **Create the partitions**, one drive at a time. `sfdisk --append` only adds an entry
+   after the last one. Set `N` and `S` from this table, run the block, then move on:
+
+   | N | S (drive serial) |
+   |---|---|
+   | 0 | `2422E8B625F2` |
+   | 1 | `2422E8B62604` |
+   | 2 | `2422E8B6261C` |
+   | 3 | `2422E8B6267C` |
 
    ```bash
-   sudo zpool attach -w scratchpool <existing special device> \
-     /dev/disk/by-partlabel/nvme1-special-b
+   N=0 S=2422E8B625F2
+   D=/dev/disk/by-id/nvme-CT4000T700SSD3_$S
+   mkdir -p /persist/special-mirror && cd /persist/special-mirror
+   sfdisk -d $D | tee nvme$N.before | grep "nvme$N-special"   # must print one line: right drive
+
+   echo "size=268435456, type=0FC63DAF-8483-4772-8E79-3D69D8477DE4, name=\"nvme$N-special-b\"" \
+     | sfdisk --append --no-reread $D
+   udevadm settle
+   [ -b /dev/disk/by-partlabel/nvme$N-special-b ] || { partx -a --nr 5 $D; udevadm settle; }
+
+   sfdisk -d $D > nvme$N.after; diff nvme$N.before nvme$N.after   # exactly one ">" line, no "<"
+   lsblk -o NAME,SIZE,PARTLABEL $D                                # partition 5, 128G
+   zpool status -x                                                # nothing new
    ```
 
-   Take the existing device's name exactly as `zpool status` prints it.
+   sfdisk prints "Re-reading the partition table failed: Device or resource busy". That is
+   expected on a disk in use; the check that matters is that partition 5 shows in `lsblk`.
+   If the `diff` shows anything else, stop: `sfdisk --no-reread --force $D < nvme$N.before`
+   puts the old table back.
+3. **Attach one mirror at a time**, checking `zpool status scratchpool` after each. The
+   existing half is named by its ZFS GUID, because the names `zpool status` prints can
+   change after a reboot:
+
+   ```bash
+   attach() {  # attach <existing drive N> <drive N holding the new half>
+     local g; g=$(zdb -l /dev/disk/by-partlabel/nvme$1-special | awk '$1=="guid:"{print $2; exit}')
+     [ -n "$g" ] && zpool attach -w scratchpool "$g" /dev/disk/by-partlabel/nvme$2-special-b
+   }
+   attach 0 1
+   attach 1 0
+   attach 2 3
+   attach 3 2
+   ```
+
+   To undo one: `zpool detach scratchpool /dev/disk/by-partlabel/nvme<N>-special-b`.
 4. **Scrub** `scratchpool` and confirm there are no errors.
 5. **Update the docs** that describe the stripe: `scratch-greenfield.md`,
-   `waiter-topology.md` and the comments in `disko-config.nix`.
+   `waiter-topology.md`, `CLAUDE.md`, and this file's status.
 
 ## Risk
 
@@ -89,7 +128,3 @@ suffer from the extra disk load.
 | `zpool add` typed instead of `zpool attach` | `add` would create another unmirrored special device. Paste the reviewed command rather than typing it |
 | Attach slows `/scratch` | Do it in a quiet period. `zpool detach` on the new partition undoes a completed or running attach |
 | A drive drops during the work | Mirrors already attached stay protected; the rest are exposed as they are today |
-
-## Decision needed
-
-Approve the four-mirror layout, and pick a quiet period for steps 2 to 4.
