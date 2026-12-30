@@ -37,6 +37,7 @@ For the integrated roster secret cutover and OpenBao reconnection steps, see
 | [fleet-inventory.md](fleet-inventory.md) | Every host — IP, role, VMID, hypervisor — plus the Prometheus monitoring map |
 | [waiter-topology.md](waiter-topology.md) | waiter storage (ZFS/impermanence) + network diagrams |
 | [scratch-greenfield.md](scratch-greenfield.md) | waiter `/scratch` ZFS-native design (replaced autotier): pools/vdevs, the NFS overflow + `scratch-restore`, how to operate it |
+| [scratch-special-mirror.md](scratch-special-mirror.md) | **Proposed:** mirror `scratchpool`'s metadata vdev in place, so one NVMe dropout no longer takes `/scratch` offline |
 | [fabricant-topology.md](fabricant-topology.md) | fabricant (Proxmox) storage + NFS + firewall diagrams |
 | [krg-ldap-topology.md](krg-ldap-topology.md) | krg-ldap (AD DC) storage + network diagrams |
 | [krg-prod-iac.md](krg-prod-iac.md) | How the krg-prod + e4e-nas IaC maps onto this repo's nix/ansible/terraform layers, and the NAS standup plan |
