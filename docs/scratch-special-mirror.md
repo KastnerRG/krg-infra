@@ -63,9 +63,10 @@ Neither test shows how long attaching takes at this size.
 
 ## Steps
 
-**Before starting:** `scratchpool` has finished a scrub with no unresolved errors, no
-`scratch-overflow` run is active, and `who` and `llm-gpus` show nothing that would
-suffer from the extra disk load. Run everything as root on waiter, one block at a time.
+**Before starting:** `scratchpool` has finished a scrub with no unresolved errors, and `who`
+and `llm-gpus` show nothing that would suffer from the extra disk load. Preferably no
+`scratch-overflow` run is active: attaching works alongside one, but slower. Run everything
+as root on waiter, one block at a time.
 
 1. **Describe the layout in git** (done with this file's status change). disko does not
    run on deploy, so merging it changes nothing on the live disks.
