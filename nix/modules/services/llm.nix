@@ -130,7 +130,7 @@ with lib; let
       inherit (m) repo revision;
       inherit (f) path sha256;
     })
-    (filter (f: f != null) [m.model m.draft m.mmproj]);
+    (filter (f: f != null) ([m.model] ++ m.extraFiles ++ [m.draft m.mmproj]));
   allFiles = concatLists (mapAttrsToList (_: filesOf) enabledModels);
 
   localPath = m: f: "${cfg.modelDir}/${m.repo}/${f.path}";
@@ -224,7 +224,12 @@ with lib; let
       };
       model = mkOption {
         type = fileType;
-        description = "Main GGUF.";
+        description = "Main GGUF. For a split GGUF, the first shard (…-00001-of-0000N.gguf).";
+      };
+      extraFiles = mkOption {
+        type = types.listOf fileType;
+        default = [];
+        description = "Further files the model needs beside `model`, downloaded and verified the same way: the other shards of a split GGUF. llama.cpp finds those by name next to the first shard, so give them the same directory.";
       };
       draft = mkOption {
         type = types.nullOr fileType;
