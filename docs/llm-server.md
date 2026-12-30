@@ -21,9 +21,17 @@ inference and a chat UI.
 |---|---|---|---|
 | `glimmer` (alias `default`) | Muse Glimmer 1.5 30B, Q4_K_M + DFlash-2 drafter + vision | 3 | enabled |
 | `nano` | Mistral 5 Nano 95B-A7B, MXFP4 + MTP head + vision | 0–3 | enabled, **evaluation/testing only** |
+| `qwen3-235b` | Qwen3-235B-A22B-Instruct-2507, UD-Q2_K_XL (~20 GB of its experts in host RAM) | 0–3 | enabled |
+| `qwen4` | Qwen4-35B-A3B, UD-Q4_K_XL + vision (11 GB engram table in host RAM) | 2–3 | enabled |
 
-Only one model is loaded at a time: requesting `nano` unloads `glimmer`, and the
-other way round.
+Only one model is loaded at a time: requesting another model unloads the one that is
+loaded.
+
+**`qwen3-235b` and `qwen4`** are the two models the junkyard phones run
+(frontier-model), pinned to exactly the files the phones use, so their quality can
+be compared with `glimmer` here at GPU speed. Both are Apache-2.0. `qwen4` is pinned
+to unsloth's commit before their 2026-12-28 re-quant, because that is the file on the
+phones.
 
 **`nano` licence.** The Mistral 5 Ecosystem Open-Weight License requires a
 commercial licence from Mistral for any licensee with more than US$1B/yr revenue, and
@@ -66,16 +74,22 @@ You can also pass it in `chat_template_kwargs`. The levels are `low`, `medium`,
 
 ### Context and output length
 
-Each model has two request slots, so two requests can run at once. The slots share
+Each model has two request slots, so two requests can run at once (`qwen3-235b` has
+one, to leave room for its experts). The slots share
 one pool of context, so a single request can use all of it:
 
-| Model | Context pool | Trained on | Speed (measured 2026-12-20) |
+| Model | Context pool | Trained on | Speed (Glimmer, Nano measured 2026-12-20; Qwen 2026-12-30) |
 |---|---|---|---|
 | `glimmer` | 262,144 tokens | 1,048,576 | 52 tokens/s out, ~1,200 tokens/s in |
 | `nano` | 786,432 tokens | 1,048,576 | 82 tokens/s out, ~1,400 tokens/s in |
+| `qwen3-235b` | 131,072 tokens, one slot | 262,144 | 24 tokens/s out, ~570 tokens/s in (at 4k; 10 out, ~270 in at 120k) |
+| `qwen4` | 786,432 tokens | 1,048,576 | 84 tokens/s out, ~5,000 tokens/s in (63 out, ~4,100 in at 385k) |
 
 The pool sizes are set by GPU memory, not by the models: Glimmer has to fit on one
-24 GB GPU, and Nano's full 1M doesn't fit on four. If two requests together fill
+24 GB GPU, and Nano's full 1M doesn't fit on four. Qwen3-235B doesn't fit four GPUs
+together with a useful cache, so llama.cpp keeps about 20 GB of its experts in host RAM, which makes
+it the slowest model here; a bigger context would push more experts there and slow it
+further. Qwen4's full 1M doesn't fit its two GPUs. If two requests together fill
 the pool, the newer one is paused and resumed when space frees up.
 
 **Idle sessions are kept in RAM.** When a session goes idle and another request
@@ -123,8 +137,8 @@ set `enable = false`.
   request asks for one, so a CUDA or VRAM problem shows up as a failed request, never
   as a failed deploy.
 - **Starts the model download from a timer, never from the switch itself.**
-  `llm-model-fetch` runs about 2 minutes after activation and downloads about 82 GB
-  (Glimmer ~23 GB, Nano ~59 GB) into `/local/llm`, checking each file's sha256. A
+  `llm-model-fetch` runs about 2 minutes after activation and downloads about 208 GB
+  (Glimmer ~23 GB, Nano ~59 GB, Qwen3-235B ~89 GB, Qwen4 ~37 GB) into `/local/llm`, checking each file's sha256. A
   slow or failed download can't fail the switch, and with it the fleet deploy. It
   re-runs daily: a no-op once everything is verified, and it resumes partial
   downloads. To start it now: `sudo systemctl start --no-block llm-model-fetch`.
@@ -135,13 +149,16 @@ set `enable = false`.
 
 ### First-time checks after it deploys
 
-1. Wait for `llm-model-fetch` to report `verified` for all six files.
+1. Wait for `llm-model-fetch` to report `verified` for all eleven files.
 2. Through the tunnel, request `glimmer` and watch `nvidia-smi` and
    `journalctl -fu llama-swap` on waiter. It should use about 23 GB on GPU 3 only.
 3. Request `nano`. Glimmer unloads, and Nano spreads across all four GPUs (about
    85 GB, 19–23 GB each). On 2026-12-20 it ran at 82 tokens/s, even though
    waiter's GPUs have no native MXFP4 support.
-4. `curl localhost:11080/unload`: every GPU should drop back to about 0 MiB.
+4. Request `qwen3-235b`: about 23 GB on each of the four GPUs, plus about 20 GB of
+   experts in host RAM. The first load reads 89 GB from disk and took about 2 min.
+5. Request `qwen4`: about 22 GB on GPU 2 and 23 GB on GPU 3.
+6. `curl localhost:11080/unload`: every GPU should drop back to about 0 MiB.
 
 ## Changing things
 
