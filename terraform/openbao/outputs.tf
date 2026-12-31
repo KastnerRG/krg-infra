@@ -38,3 +38,20 @@ output "pki_incus_ca_cert" {
   description = "Incus client CA certificate (PEM, non-secret) — krg-nat's Incus server.ca"
   value       = vault_pki_secret_backend_intermediate_set_signed.incus.certificate
 }
+
+# ML-DSA-65 hierarchy (pki_mldsa.tf, ADR 0025 step 7). Non-secret trust anchors,
+# committed into the fleet trust store by the trust-overlap step.
+output "pki_root_mldsa_ca_cert" {
+  description = "ML-DSA-65 lab root CA certificate (PEM, non-secret)"
+  value       = vault_pki_secret_backend_root_cert.root_mldsa.certificate
+}
+
+output "pki_int_mldsa_ca_cert" {
+  description = "ML-DSA-65 lab intermediate CA certificate (PEM, non-secret)"
+  value       = vault_pki_secret_backend_root_sign_intermediate.int_mldsa.certificate
+}
+
+output "pki_incus_mldsa_ca_cert" {
+  description = "ML-DSA-65 Incus client CA certificate (PEM, non-secret)"
+  value       = vault_pki_secret_backend_root_sign_intermediate.incus_mldsa.certificate
+}
