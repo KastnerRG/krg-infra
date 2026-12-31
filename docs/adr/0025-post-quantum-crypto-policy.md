@@ -56,7 +56,9 @@ which of our hybrids survive the 2027-12-31 cutoff:
   (the page lists neither X25519 nor NTRU Prime).
 - **Dual signatures:** a deprecated algorithm "can still be one component of a dual signature, as
   long as at least one other component algorithm is approved for signature generation".
-  `ssh-mldsa44-ed25519` qualifies through ML-DSA-44.
+  `ssh-mldsa44-ed25519` qualifies through ML-DSA-44. That is below NIST's ML-DSA-65 default but
+  acceptable in every period. SSH stays on ML-DSA-44 because it is the only ML-DSA key type
+  OpenSSH 10.6 offers (no 65 or 87 hybrid). The OpenBao CA has no such limit and uses ML-DSA-65.
 
 What this means for the surfaces above:
 
@@ -103,7 +105,7 @@ What this means for the surfaces above:
 | 7 | OpenBao PKI: re-root directly to ML-DSA-65 (no P-384 CA interim). P-256 is disallowed after **2027-12-31**; the P-384 leaf bridge ends by **2028-12-31** | Every consumer verifies an ML-DSA chain (Traefik, Temporal, Incus, vault-agent, Go/Python clients). Tested 2026-12-30 (local OpenBao 2.7.4, `key_type = "mldsa"`): Go ≥ 1.27 and OpenSSL 3.5 pass. Blockers found: the `platacard/temporal` tofu provider (go1.26; krg-deploy runs a temporary Go 1.27 rebuild, `nix/hosts/krg-deploy/tofu-temporal-provider.nix`) and the Temporal Python SDK before 1.38.0. Keep leaves P-384: Guacamole's FreeRDP (OpenSSL 3.1) can't handle ML-DSA leaves. Go↔OpenSSL mTLS fails under an ML-DSA CA (Go omits ML-DSA from `signature_algorithms_cert`), so new mTLS pairs stay same-stack |
 | 8 | e4e-nas: put SSH, s3, lfs and the VPN behind the edge (DSM can't do PQ) | Tracked with the NAS-behind-NAT plan. **Must finish by 2027-12-31** (everything the NAS negotiates is classical and below 384 bits) |
 | 9 | fabricant / Debian hosts: hybrid admin keys (OpenSSH ≥ 10.6) or move the workloads to the Incus/NixOS tier | **2027-12-31**. Until then `krg_admin_key_match` selects Ed25519 only |
-| — | Revisit public-web PKI (Merkle Tree Certificates, Cloudflare's public CA) | 2027 checkpoint |
+| — | Revisit public-web PKI (Merkle Tree Certificates, Cloudflare's public CA). Re-check whether OpenSSH offers an ML-DSA-65 (or larger) hybrid key type; if so, move SSH keys to it | 2027 checkpoint |
 
 ## Consequences
 
