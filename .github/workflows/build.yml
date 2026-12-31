@@ -146,7 +146,12 @@ jobs:
           DRV: ${{ steps.llama.outputs.drv }}
           OUT: ${{ steps.llama.outputs.out }}
           DIR: ${{ steps.llama.outputs.dir }}
-        run: scripts/ci-path-cache.sh import "$DRV" "$OUT" "$DIR"
+        # Say so loudly: continue-on-error alone shows a failed step as green.
+        run: |
+          scripts/ci-path-cache.sh import "$DRV" "$OUT" "$DIR" || {
+            echo "::warning::could not import the cached llama.cpp; compiling it instead"
+            exit 1
+          }
 
       # Retry the build to ride out transient substituter flakes. The GitHub
       # Actions cache (via magic-nix-cache) is rate-limited under parallel host

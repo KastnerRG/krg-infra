@@ -41,9 +41,9 @@ case "${1:-}" in
       [[ -n "$refdrv" ]] || { echo "no derivation for $ref" >&2; exit 1; }
       nix build --no-link "${refdrv}^*"
     done <"$dir/references"
-    # Root, because the export is unsigned. Fine here: CI only checks that hosts
+    # Root, because the export is unsigned (full path: sudo's PATH has no nix). Fine here: CI only checks that hosts
     # build, and nothing it produces is ever deployed.
-    zstd -dc "$dir/path.zst" | sudo nix-store --import >/dev/null
+    zstd -dc "$dir/path.zst" | sudo "$(command -v nix-store)" --import >/dev/null
     nix-store --check-validity "$out"
     ;;
   export)
