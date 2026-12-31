@@ -73,6 +73,9 @@ in {
     ../../profiles/server.nix
     ./hardware-configuration.nix
     ../../modules/security/cve-scan.nix
+    # TEMPORARY (ADR 0025 step 7): Go 1.27 rebuild of the Temporal tofu provider.
+    # The removal condition is in the file.
+    ./tofu-temporal-provider.nix
   ];
 
   # Nightly fleet CVE scan → each host's node_exporter textfile (ADR 0024 P0; the

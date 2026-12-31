@@ -59,7 +59,7 @@ hybrid key exchange, `ssh-mldsa44-ed25519` hybrid SSH keys and an ML-DSA PKI in 
 | 4 | Users rotate to `ssh-mldsa44-ed25519` (P-384 / RSA-3072 as a per-user exception). Announce ~2027-01-05; soft cutoff ~2027-02-15 | Test a ~1.9 KB hybrid key end to end through AD `sshPublicKey` → SSSD → sshd first |
 | 5 | **Hard cutoff: stop accepting Ed25519 / `sk-*` user keys on Monday 2027-03-01** | Admins verified first; fallback `qm guest exec` / BMC console |
 | 6 | Traefik: TLS 1.3 minimum, pin the ACME key type; keep the classical KEX fallback on public endpoints until measured; PQ-only on known-client endpoints (Temporal, internal APIs) | Measure the share of non-PQ clients first |
-| 7 | OpenBao PKI: re-root directly to ML-DSA (no P-384 interim) | Every consumer verifies an ML-DSA chain (Traefik, Temporal, Incus, vault-agent, Go/Python clients) |
+| 7 | OpenBao PKI: re-root directly to ML-DSA (no P-384 interim) | Every consumer verifies an ML-DSA chain (Traefik, Temporal, Incus, vault-agent, Go/Python clients). Tested 2026-12-30 (local OpenBao 2.7.4, `key_type = "mldsa"`): Go ≥ 1.27 and OpenSSL 3.5 pass. Blockers found: the `platacard/temporal` tofu provider (go1.26; krg-deploy runs a temporary Go 1.27 rebuild, `nix/hosts/krg-deploy/tofu-temporal-provider.nix`) and the Temporal Python SDK before 1.38.0. Keep leaves P-384: Guacamole's FreeRDP (OpenSSL 3.1) can't handle ML-DSA leaves. Go↔OpenSSL mTLS fails under an ML-DSA CA (Go omits ML-DSA from `signature_algorithms_cert`), so new mTLS pairs stay same-stack |
 | 8 | e4e-nas: put SSH, s3 and lfs behind the edge (DSM can't do PQ) | Tracked with the NAS-behind-NAT plan |
 | — | Revisit public-web PKI (Merkle Tree Certificates, Cloudflare's public CA) | 2027 checkpoint |
 
