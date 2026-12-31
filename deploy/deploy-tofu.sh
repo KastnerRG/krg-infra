@@ -312,6 +312,18 @@ for t in "${TARGETS[@]}"; do
     mkdir -p "$state_dir"
     chmod 700 "$state_dir"   # owner-only even if it pre-existed with looser perms
     export TF_DATA_DIR="${state_dir}/.terraform"   # provider cache off the ephemeral checkout
+    # TEMPORARY: krg-deploy runs a Go 1.27 rebuild of platacard/temporal via a tofu
+    # dev_overrides CLI config (nix/hosts/krg-deploy/tofu-temporal-provider.nix).
+    # The override ignores versions, so a lock-file bump would silently keep running
+    # the old build. Warn (not fail: a red deploy blocks the whole fleet) when the
+    # lock moves past the rebuilt version. Remove together with that file.
+    if [[ -n "${KRG_TOFU_TEMPORAL_OVERRIDE_VERSION:-}" && -r "${dir}/.terraform.lock.hcl" ]]; then
+      locked="$(grep -A1 '^provider "registry.opentofu.org/platacard/temporal"' "${dir}/.terraform.lock.hcl" \
+                  | sed -nE 's/^[[:space:]]*version[[:space:]]*=[[:space:]]*"([^"]+)".*/\1/p')"
+      if [[ -n "$locked" && "$locked" != "$KRG_TOFU_TEMPORAL_OVERRIDE_VERSION" ]]; then
+        echo "::warning::${t}: lock pins platacard/temporal ${locked}, but krg-deploy overrides it with a Go 1.27 rebuild of ${KRG_TOFU_TEMPORAL_OVERRIDE_VERSION}. Rebuild the override at ${locked}, or remove it if the registry binary is go1.27+ (nix/hosts/krg-deploy/tofu-temporal-provider.nix)."
+      fi
+    fi
     tofu -chdir="$dir" init -input=false
     # TOFU_IMPORT: one-time, value-preserving state adoptions before plan/apply. Each
     # line is "ADDR KVPATH FIELD" — the script reads FIELD from KVPATH in OpenBao
