@@ -145,9 +145,11 @@ set `enable = false`.
   re-runs daily: a no-op once everything is verified, and it resumes partial
   downloads. To start it now: `sudo systemctl start --no-block llm-model-fetch`.
   To follow it: `journalctl -fu llm-model-fetch`.
-- **After an NVIDIA driver bump, until waiter reboots:** host CUDA can't work in this
-  window. `llama-swap` is *skipped* rather than failed, using the same guard as the
-  CDI generator.
+- **NVIDIA driver bumps are deliberate.** The driver is pinned in `krg.nvidia.driver`
+  (`nix/modules/hardware/nvidia.nix`), so nightly flake updates no longer change it.
+  A bump is a PR, merged with a reboot of waiter and kastner-ml planned: between the
+  switch and the reboot host CUDA can't work, and `llama-swap` is *skipped* rather
+  than failed, using the same guard as the CDI generator.
 
 ### First-time checks after it deploys
 
