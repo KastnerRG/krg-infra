@@ -131,6 +131,19 @@ in {
       };
     };
 
+    readTimeout = mkOption {
+      type = types.nullOr types.str;
+      default = null;
+      example = "600s";
+      description = ''
+        websecure entrypoint `respondingTimeouts.readTimeout`: the longest the edge
+        waits to read a whole request, BODY INCLUDED. null keeps Traefik v3's
+        own default, 60 s. Raise it when a route takes large uploads, e.g. the S3 route's 256 MB
+        presigned PUTs (the NAS reverse proxy allows 600 s). Native provider only. In
+        "file" mode the host's own Traefik owns its entrypoints.
+      '';
+    };
+
     provider = mkOption {
       type = types.enum ["native" "file"];
       default = "native";
@@ -262,7 +275,11 @@ in {
                 scheme = "https";
               };
             };
-            websecure.address = ":443";
+            websecure =
+              {address = ":443";}
+              // optionalAttrs (cfg.readTimeout != null) {
+                transport.respondingTimeouts.readTimeout = cfg.readTimeout;
+              };
           };
           certificatesResolvers.le.acme =
             {

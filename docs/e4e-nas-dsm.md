@@ -174,6 +174,56 @@ Preserved-volume files carry the old `KRG.UCSD.EDU` SIDs. After the new
 The recursive stamp is gated behind `--tags acls-recursive` so it doesn't
 re-walk every share on routine applies.
 
+## s3 via the e4e edge (post-quantum TLS, interim)
+
+**Why.** DSM's nginx is 1.23.1 on OpenSSL 1.1.1u. It can't offer X25519MLKEM768, so
+clients of `s3.e4e.ucsd.edu` get classical-only TLS (ADR 0025). The interim fix is
+to have e4e-prod's `krg.edge` terminate public TLS for `s3.e4e.ucsd.edu` and
+re-encrypt to the NAS. This holds until the NAS moves behind the lab NAT with its
+own edge. The route is `s3` in `nix/hosts/e4e-prod/default.nix`, behind
+`s3EdgeEnabled` (default `false`). Turning it on before DNS moves would only fail
+HTTP-01 against the shared `ucsd.edu` Let's Encrypt budget.
+
+How it works: the edge dials `e4e-nas.ucsd.edu:443`, verifies DSM's LE cert as
+`e4e-nas.ucsd.edu`, and passes the client's `Host` through. DSM still picks its
+"Garage S3 API" reverse-proxy entry (`spec/e4e-nas/app-portal.yml`), and SigV4
+signatures, which cover `Host`, stay valid. The edge→NAS hop is classical TLS.
+Path-style only: there are no `<bucket>.s3.e4e` SANs.
+
+**Before the window:**
+
+1. **US-only rule.** The DSM geoip rule `geoip-US-web` (`spec/e4e-nas/security.yml`)
+   sees e4e-prod's IP after the flip, not the client's, so S3 is no longer US-only.
+   Decide whether that is acceptable or the edge route needs its own allowlist first.
+2. **Bandwidth.** All S3 bytes then go client → e4e-prod → NAS → e4e-prod → client,
+   over fabricant's single 1 GbE uplink, which is shared with every VM and waiter's
+   NFS. Measure a large GET/PUT through the path before committing to it.
+3. Ask campus DNS to drop the `s3.e4e.ucsd.edu` CNAME TTL to 300 (today: 86400) at
+   least a day, ideally a full old TTL, ahead.
+4. Tell the S3 consumers (fishsense) the window.
+
+**In the window:**
+
+1. Campus DNS repoints `s3.e4e.ucsd.edu` → `e4e-prod.ucsd.edu`.
+2. Merge the one-line PR that sets `s3EdgeEnabled = true`. That PR also raises the
+   websecure `readTimeout` to 600 s, so 256 MB presigned PUTs aren't cut at
+   Traefik's 60 s default. Dispatch Deploy fleet rather than waiting for the
+   hourly run. Expect an outage of minutes: clients that already resolve e4e-prod
+   fail TLS until the route exists and the cert issues.
+3. Verify:
+   `openssl s_client -connect s3.e4e.ucsd.edu:443 -groups X25519MLKEM768 </dev/null`
+   negotiates, and the issuer is Let's Encrypt (served by e4e-prod). An anonymous
+   `curl https://s3.e4e.ucsd.edu/` returns Garage's `AccessDenied` XML. A real
+   signed client (fishsense upload) succeeds.
+
+**Rollback:** repoint DNS back to `e4e-nas.ucsd.edu`. The NAS's own route and cert
+are untouched, so it serves again once TTL 300 expires.
+
+**After at least 48 h:** remove `s3.e4e.ucsd.edu` from the DSM cert SANs
+(`spec/e4e-nas/certificates.yml`). DSM renews by HTTP-01 on its own :80, which that
+name no longer reaches, so a stale SAN would eventually break renewal of the whole
+cert. `lfs.e4e.ucsd.edu` is the same case and can follow the same steps.
+
 ## Things we deliberately do NOT do
 
 - **No OEC (Qualys/Trellix) on DSM** — see [ADR 0006](adr/0006-no-oec-on-dsm.md).
