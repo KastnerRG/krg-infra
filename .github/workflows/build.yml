@@ -104,6 +104,55 @@ jobs:
 
       - uses: DeterminateSystems/magic-nix-cache-action@v14
 
+      # llama.cpp (waiter's CUDA build, ~25 min on a runner) gets its own cache
+      # entry, because magic-nix-cache never manages to save it. See
+      # scripts/ci-path-cache.sh. Every step here is best effort: if one fails, the
+      # build below compiles llama.cpp as before. Hosts without it skip the rest.
+      - name: Find llama.cpp
+        id: llama
+        continue-on-error: true
+        run: |
+          scripts/ci-path-cache.sh find \
+            "./nix#nixosConfigurations.${{ matrix.host }}.config.system.build.toplevel" \
+            | tee -a "$GITHUB_OUTPUT"
+          echo "dir=$RUNNER_TEMP/llama-cache" >> "$GITHUB_OUTPUT"
+
+      - name: Restore llama.cpp
+        id: llama-restore
+        if: steps.llama.outputs.out
+        uses: actions/cache/restore@v6
+        with:
+          path: ${{ steps.llama.outputs.dir }}
+          key: v1-${{ steps.llama.outputs.out }}
+
+      # A rate-limited lookup looks like a miss. Waiting out the one-minute window
+      # and asking again costs far less than a needless 25-minute build.
+      - name: Wait before asking again
+        if: steps.llama.outputs.out && steps.llama-restore.outputs.cache-hit != 'true'
+        run: sleep 70
+
+      - name: Restore llama.cpp (second try)
+        id: llama-retry
+        if: steps.llama.outputs.out && steps.llama-restore.outputs.cache-hit != 'true'
+        uses: actions/cache/restore@v6
+        with:
+          path: ${{ steps.llama.outputs.dir }}
+          key: v1-${{ steps.llama.outputs.out }}
+
+      - name: Import llama.cpp
+        if: steps.llama-restore.outputs.cache-hit == 'true' || steps.llama-retry.outputs.cache-hit == 'true'
+        continue-on-error: true
+        env:
+          DRV: ${{ steps.llama.outputs.drv }}
+          OUT: ${{ steps.llama.outputs.out }}
+          DIR: ${{ steps.llama.outputs.dir }}
+        # Say so loudly: continue-on-error alone shows a failed step as green.
+        run: |
+          scripts/ci-path-cache.sh import "$DRV" "$OUT" "$DIR" || {
+            echo "::warning::could not import the cached llama.cpp; compiling it instead"
+            exit 1
+          }
+
       # Retry the build to ride out transient substituter flakes. The GitHub
       # Actions cache (via magic-nix-cache) is rate-limited under parallel host
       # jobs (HTTP 418 "ResourceExhausted") and cache.nixos.org occasionally
@@ -125,3 +174,24 @@ jobs:
             sleep 30
           done
           exit 1
+
+      # Saved on main, the entry serves every PR; saved on a PR, only that PR. So a
+      # new llama.cpp is built once per PR until a main build has stored it.
+      - name: Export llama.cpp
+        id: llama-export
+        if: >-
+          steps.llama.outputs.out &&
+          steps.llama-restore.outputs.cache-hit != 'true' &&
+          steps.llama-retry.outputs.cache-hit != 'true'
+        continue-on-error: true
+        env:
+          OUT: ${{ steps.llama.outputs.out }}
+          DIR: ${{ steps.llama.outputs.dir }}
+        run: scripts/ci-path-cache.sh export "$OUT" "$DIR"
+
+      - name: Save llama.cpp
+        if: steps.llama-export.outcome == 'success'
+        uses: actions/cache/save@v6
+        with:
+          path: ${{ steps.llama.outputs.dir }}
+          key: v1-${{ steps.llama.outputs.out }}
