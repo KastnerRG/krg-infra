@@ -24,6 +24,24 @@ variable "pki_incus_common_name" {
   default     = "KRG Lab Incus Client CA"
 }
 
+variable "pki_root_mldsa_common_name" {
+  description = "Subject CN of the ML-DSA-65 lab-internal ROOT CA (ADR 0025 step 7; pki_mldsa.tf)"
+  type        = string
+  default     = "KRG Lab Internal Root CA (ML-DSA-65)"
+}
+
+variable "pki_int_mldsa_common_name" {
+  description = "Subject CN of the ML-DSA-65 lab-internal INTERMEDIATE CA (pki_int; pki_mldsa.tf)"
+  type        = string
+  default     = "KRG Lab Internal Intermediate CA (ML-DSA-65)"
+}
+
+variable "pki_incus_mldsa_common_name" {
+  description = "Subject CN of the ML-DSA-65 Incus client CA (pki_incus; pki_mldsa.tf)"
+  type        = string
+  default     = "KRG Lab Incus Client CA (ML-DSA-65)"
+}
+
 variable "temporal_frontend_domains" {
   description = <<-EOT
     Names the temporal-frontend SERVER cert may carry. Must include whatever

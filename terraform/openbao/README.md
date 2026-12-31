@@ -39,7 +39,7 @@ issues for browser HTTPS (mTLS certs can't be public-CA issued, and these are
 machine endpoints). The root signs **only** the intermediate; every leaf comes
 from the intermediate, so leaf-issuing trust rotates without touching the root.
 
-- **`pki`** (root, 10y) → **`pki_int`** (intermediate, 5y), EC P-256 throughout.
+- **`pki`** (root, 10y) → **`pki_int`** (intermediate, 5y), EC P-256 (the default issuers; an ML-DSA-65 hierarchy sits beside them, below).
   Root/intermediate keys are `type = "internal"` — generated in OpenBao, never
   exported.
 - Issuing **roles** on `pki_int`:
@@ -60,6 +60,26 @@ from the intermediate, so leaf-issuing trust rotates without touching the root.
   `temporal-frontend` (+ the UI client cert). Folded into the AppRole policies in
   `main.tf` via `local.pki_*_rules`. **Reading** the CA/CRL needs no grant —
   `pki_int/ca`, `/ca/pem`, `/crl` are unauthenticated by design.
+
+### ML-DSA-65 issuers (`pki_mldsa.tf`, ADR 0025 step 7)
+
+A second, post-quantum hierarchy in the **same three mounts**: `root-mldsa65` in
+`pki`, `int-mldsa65` in `pki_int`, `incus-mldsa65` in `pki_incus`. Policy paths and
+role names don't change.
+
+- **Adding it changes nothing issued.** Each mount keeps its P-256 default issuer
+  and every role issues from `default`. A leaf comes from the new chain only via
+  the issuer-specific path (`pki_int/issuer/int-mldsa65/issue/<role>`) or once a
+  later step switches the role.
+- **Keys go through `vault_generic_endpoint`.** The provider only accepts Vault's
+  spelling `ml-dsa`; OpenBao only accepts `mldsa`. The CA resources then use the
+  key as `type = "existing"`. All CA keys and the root have `prevent_destroy`.
+- **Per-issuer AIA and CRL URLs** on the new intermediates, because the mount-wide
+  `config_urls` point at the default (P-256) issuer.
+- **Rollout:** (1) apply this (privileged, manual; CD never applies openbao);
+  (2) trust overlap: every consumer trusts both roots; (3) switch roles one at a
+  time to the new issuer, leaves P-384; (4) retire P-256. P-256 signing is
+  disallowed after 2027-12-31.
 
 ## AD-backed issuance (`oidc.tf`)
 
