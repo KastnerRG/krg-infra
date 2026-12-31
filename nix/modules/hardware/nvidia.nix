@@ -39,6 +39,32 @@ in {
       default = true;
     };
 
+    # The driver version, pinned here instead of following nixpkgs'
+    # nvidiaPackages.stable. A new driver needs a REBOOT to load its kernel module,
+    # but `switch` makes its userland (libcuda, libnvidia-ml) live at once, so
+    # following nixpkgs let a nightly flake update break CUDA on every GPU host
+    # (NVML "Driver/library version mismatch") until someone rebooted: observed
+    # 2026-12-31, 620.73.04 -> 620.85.02, which took waiter's LLM server and
+    # researchers' new CUDA jobs down overnight. Pinned, the driver changes only
+    # when a PR bumps it, merged with a reboot of the GPU hosts planned.
+    #
+    # To bump: copy `version` and the hashes from the `production` entry of
+    # nixpkgs' pkgs/os-specific/linux/nvidia-x11/default.nix (at the flake.lock
+    # rev), merge, then reboot waiter and kastner-ml. Between the switch and the
+    # reboot the driverMatch guards skip GPU units instead of failing the deploy.
+    driver = mkOption {
+      type = types.attrsOf types.str;
+      default = {
+        version = "620.73.04";
+        sha256_64bit = "sha256-tfLi1dqENbMlOTBAFbib9+si/grsjNaQW3puip+bjxs=";
+        sha256_aarch64 = "sha256-45QZFS3Hs9hN4tKRrfmripADVpZQqksB7pAEZaS+XkA=";
+        openSha256 = "sha256-+GPU2bXC/QWZTt0eH3dTvI0bMAta1GCdU2WFI4E4LWE=";
+        settingsSha256 = "sha256-Wrv0F7Eo9X/0Xv5DclI9aIe3FcRtbu9okQJuWBjL8es=";
+        persistencedSha256 = "sha256-QOndl1q7veD5aB6AfEe0/K2QHR8+ftLsei/aQrUCN3Q=";
+      };
+      description = "Arguments to nvidiaPackages.mkDriver: the pinned NVIDIA driver (see the comment above for how to bump it).";
+    };
+
     # The driverMatch helper above, exported so other modules' GPU units (e.g.
     # krg.llm's llama-swap) can take the same "skip, don't fail, while a driver
     # reboot is pending" ExecCondition. Call as `driverMatch "<script-name>" "<why>"`.
@@ -86,7 +112,7 @@ in {
       modesetting.enable = true;
       open = cfg.openDriver;
       nvidiaSettings = true;
-      package = config.boot.kernelPackages.nvidiaPackages.stable;
+      package = config.boot.kernelPackages.nvidiaPackages.mkDriver cfg.driver;
     };
 
     # Replaces nvidia-container-toolkit_ubuntu.yaml (apt install)
