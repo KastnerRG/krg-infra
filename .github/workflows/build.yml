@@ -37,13 +37,8 @@ jobs:
         # v21+ defaults to Determinate Nix; keep upstream Nix (current behavior).
         with:
           determinate: false
-          # Add the community CUDA binary cache so the heavy NVIDIA/CUDA paths
-          # (waiter, kastner-ml) are fetched from cuda-maintainers instead of
-          # being pulled through the rate-limited GitHub Actions cache. fallback
-          # = build locally rather than abort if a substituter drops mid-run.
+          # fallback = build locally rather than abort if a substituter drops mid-run.
           extra-conf: |
-            extra-substituters = https://cuda-maintainers.cachix.org
-            extra-trusted-public-keys = cuda-maintainers.cachix.org-1:0dq3bujKpuEPMCX6U4WylrUDZ9JyUG0VpVZa7CNfq5E=
             fallback = true
 
       - uses: DeterminateSystems/magic-nix-cache-action@v14
@@ -93,13 +88,8 @@ jobs:
         # v21+ defaults to Determinate Nix; keep upstream Nix (current behavior).
         with:
           determinate: false
-          # Add the community CUDA binary cache so the heavy NVIDIA/CUDA paths
-          # (waiter, kastner-ml) are fetched from cuda-maintainers instead of
-          # being pulled through the rate-limited GitHub Actions cache. fallback
-          # = build locally rather than abort if a substituter drops mid-run.
+          # fallback = build locally rather than abort if a substituter drops mid-run.
           extra-conf: |
-            extra-substituters = https://cuda-maintainers.cachix.org
-            extra-trusted-public-keys = cuda-maintainers.cachix.org-1:0dq3bujKpuEPMCX6U4WylrUDZ9JyUG0VpVZa7CNfq5E=
             fallback = true
 
       - uses: DeterminateSystems/magic-nix-cache-action@v14
